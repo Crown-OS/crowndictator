@@ -1,0 +1,64 @@
+# Maintainer: marvelxcodes <ramakrishnan0046@gmail.com>
+#
+# Builds the checkout this file lives in, so run makepkg from packaging/ with
+# the sibling path dependencies checked out next to the repository, as
+# .github/workflows/package.yml does: ../crownui and ../crownos-config (plus
+# whatever those path-depend on). The AUR packages are in packaging/aur/.
+#
+# The packages enable no unit. The CrownOS installer runs
+# `systemctl --global enable crowndictator.service` when the user picks the
+# Minimal AI level.
+#
+# ONNX Runtime is linked into the binary. It loads its CUDA provider from the
+# directory of the executable, so the binary is in /usr/lib/crowndictator and
+# /usr/bin/crowndictator starts it from there.
+
+pkgbase=crowndictator
+pkgname=(crowndictator crowndictator-cuda)
+pkgver=0.2.3
+pkgrel=1
+pkgdesc="Push-to-talk voice dictation for Wayland, transcribed locally with Parakeet TDT"
+arch=(x86_64)
+url="https://github.com/Crown-OS/crowndictator"
+license=(MIT)
+makedepends=(cargo clang libevdev openssl pipewire)
+options=(!lto !debug)
+
+_workspace="$startdir/.."
+_libdir=/usr/lib/crowndictator
+
+prepare() {
+  cd "$_workspace"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/^host: //p')"
+}
+
+build() {
+  cd "$_workspace"
+  export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR="$srcdir/target"
+  # ort downloads its prebuilt ONNX Runtime here; cargo itself stays offline.
+  cargo build --release --frozen
+}
+
+package_crowndictator() {
+  depends=(glibc gcc-libs libglvnd libxkbcommon wayland vulkan-icd-loader pipewire
+           wtype wl-clipboard libnotify)
+  optdepends=('ydotool: type through uinput where the compositor has no virtual keyboard (needs ydotoold)'
+              'crowndictator-cuda: transcribe on NVIDIA GPUs')
+  install=crowndictator.install
+
+  install -Dm755 "$srcdir/target/release/crowndictator" -t "$pkgdir$_libdir"
+  install -d "$pkgdir/usr/bin"
+  printf '#!/bin/sh\nexec %s/crowndictator "$@"\n' "$_libdir" >"$pkgdir/usr/bin/crowndictator"
+  chmod 755 "$pkgdir/usr/bin/crowndictator"
+  install -Dm644 "$startdir/systemd/crowndictator.service" -t "$pkgdir/usr/lib/systemd/user"
+  install -Dm644 "$_workspace/LICENSE" -t "$pkgdir/usr/share/licenses/$pkgname"
+}
+
+package_crowndictator-cuda() {
+  pkgdesc="CUDA provider of ONNX Runtime for crowndictator"
+  depends=("crowndictator=$pkgver-$pkgrel" cuda cudnn nvidia-utils)
+
+  install -Dm755 "$srcdir"/target/release/libonnxruntime_providers_{shared,cuda}.so -t "$pkgdir$_libdir"
+  install -Dm644 "$_workspace/LICENSE" -t "$pkgdir/usr/share/licenses/$pkgname"
+}

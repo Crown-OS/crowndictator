@@ -1,0 +1,21 @@
+[Unit]
+Description=CrownOS push-to-talk dictation
+Documentation=https://github.com/Crown-OS/crowndictator
+PartOf=graphical-session.target
+After=graphical-session.target pipewire.service
+ConditionEnvironment=WAYLAND_DISPLAY
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/crowndictator
+# A crash restarts it quickly, and repeated crashes wait longer each time,
+# up to 5 minutes.
+Restart=on-failure
+RestartSec=2
+RestartSteps=6
+RestartMaxDelaySec=5min
+Slice=session.slice
+
+[Install]
+WantedBy=graphical-session.target

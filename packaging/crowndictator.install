@@ -1,0 +1,18 @@
+post_install() {
+  cat <<'MESSAGE'
+
+crowndictator reads /dev/input to catch its push-to-talk shortcut, so your user
+must be in the input group. Add yourself, then log out and in again:
+
+    sudo usermod -aG input "$USER"
+
+The shortcut, microphone and GPU switch come from ~/.config/crownos/input.ron,
+which Settings > Input writes. The Parakeet TDT model downloads from Hugging
+Face on first use: about 700 MB for the CPU (int8) variant, 2.5 GB for CUDA.
+
+MESSAGE
+}
+
+pre_remove() {
+  systemctl --global disable crowndictator.service
+}
