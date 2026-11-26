@@ -36,8 +36,10 @@ pub fn read_wav_16k(path: &Path) -> Result<Vec<f32>> {
                         .chunks_exact(2 * channels as usize)
                         .map(|frame| {
                             frame
-                                .chunks_exact(2)
-                                .map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0)
+                                .as_chunks::<2>()
+                                .0
+                                .iter()
+                                .map(|&bytes| i16::from_le_bytes(bytes) as f32 / 32768.0)
                                 .sum::<f32>()
                                 / channels as f32
                         })
@@ -46,11 +48,10 @@ pub fn read_wav_16k(path: &Path) -> Result<Vec<f32>> {
                         .chunks_exact(4 * channels as usize)
                         .map(|frame| {
                             frame
-                                .chunks_exact(4)
-                                .map(|c| {
-                                    i32::from_le_bytes([c[0], c[1], c[2], c[3]]) as f32
-                                        / 2147483648.0
-                                })
+                                .as_chunks::<4>()
+                                .0
+                                .iter()
+                                .map(|&bytes| i32::from_le_bytes(bytes) as f32 / 2147483648.0)
                                 .sum::<f32>()
                                 / channels as f32
                         })
@@ -59,8 +60,10 @@ pub fn read_wav_16k(path: &Path) -> Result<Vec<f32>> {
                         .chunks_exact(4 * channels as usize)
                         .map(|frame| {
                             frame
-                                .chunks_exact(4)
-                                .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+                                .as_chunks::<4>()
+                                .0
+                                .iter()
+                                .map(|&bytes| f32::from_le_bytes(bytes))
                                 .sum::<f32>()
                                 / channels as f32
                         })
