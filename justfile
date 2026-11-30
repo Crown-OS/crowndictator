@@ -41,7 +41,7 @@ run *args:
 demo:
     cargo run -- --demo
 
-# Transcribe a wav file through the ASR pipeline and print the text.
+# Stream a wav file through the recognizer and print each update.
 transcribe file:
     cargo run --release -- --transcribe {{file}}
 

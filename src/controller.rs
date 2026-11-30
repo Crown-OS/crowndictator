@@ -1,5 +1,5 @@
-//! Orchestrates hotkey → audio → ASR → text injection, drives the overlay, and
-//! follows `input.ron` while it does.
+//! Orchestrates hotkey → audio → live recognition → text, drives the overlay,
+//! and follows `input.ron` while it does.
 //!
 //! # One loop, two kinds of news
 //!
@@ -27,7 +27,9 @@ use std::time::Duration;
 
 use crownos_config::schema::Input;
 
-use crate::asr::{self, AsrCmd};
+use text_delivery::Outcome;
+
+use crate::asr::{self, AsrCommand, Ended};
 use crate::audio;
 use crate::hotkey::{self, HotkeyEvent};
 use crate::inject;
@@ -108,7 +110,7 @@ pub fn spawn(shared: Shared, ui: Wake, opts: Options) {
                             // backend, so it is dropped now rather than left to
                             // serve the next utterance from the backend the
                             // user just turned off.
-                            let _ = asr_tx.send(AsrCmd::Unload);
+                            let _ = asr_tx.send(AsrCommand::Unload);
                         }
 
                         input = new;
@@ -119,16 +121,23 @@ pub fn spawn(shared: Shared, ui: Wake, opts: Options) {
                         if rec.is_some() {
                             continue;
                         }
-                        // Preload while the user is still speaking so the
-                        // model is (being) loaded by the time they release.
-                        let _ = asr_tx.send(AsrCmd::Preload);
-                        match audio::start(shared.clone(), input.dictation_microphone.as_deref()) {
+                        let _ = asr_tx.send(AsrCommand::Begin);
+                        let audio_tx = asr_tx.clone();
+                        let started = audio::start(
+                            shared.clone(),
+                            input.dictation_microphone.as_deref(),
+                            move |samples| {
+                                let _ = audio_tx.send(AsrCommand::Audio(samples));
+                            },
+                        );
+                        match started {
                             Ok(r) => {
                                 rec = Some(r);
                                 set_phase(&shared, Phase::Listening);
                             }
                             Err(e) => {
                                 log::error!("audio: {e:#}");
+                                let _ = asr_tx.send(AsrCommand::Cancel);
                                 set_phase(&shared, Phase::Error);
                             }
                         }
@@ -137,55 +146,59 @@ pub fn spawn(shared: Shared, ui: Wake, opts: Options) {
 
                     Event::Hotkey(HotkeyEvent::Released) => {
                         let Some(r) = rec.take() else { continue };
-                        let samples = r.stop();
-                        let secs = samples.len() as f32 / audio::CAPTURE_RATE as f32;
-                        if secs < MIN_UTTERANCE.as_secs_f32() {
-                            log::debug!("controller: {secs:.2}s tap ignored");
+                        let length = r.stop();
+                        if length < MIN_UTTERANCE {
+                            log::debug!("controller: {:.2}s tap ignored", length.as_secs_f32());
+                            let _ = asr_tx.send(AsrCommand::Cancel);
                             set_phase(&shared, Phase::Hidden);
                             ui.wake();
                             continue;
                         }
                         set_phase(&shared, Phase::Thinking);
                         ui.wake();
-
-                        let samples_16k = audio::resample_to_16k(&samples, audio::CAPTURE_RATE);
-                        let (reply_tx, reply_rx) = mpsc::channel();
-                        let _ = asr_tx.send(AsrCmd::Transcribe {
-                            samples_16k,
-                            reply: reply_tx,
-                        });
-                        // Generous timeout: the very first run may still be
-                        // downloading the model.
-                        let result = reply_rx
-                            .recv_timeout(Duration::from_secs(600))
-                            .map_err(anyhow::Error::from)
-                            .and_then(|r| r);
-                        match result {
-                            Ok(text) if !text.trim().is_empty() => {
-                                log::info!("controller: \"{text}\"");
-                                match inject::type_text(text.trim()) {
-                                    Ok(()) => set_phase(&shared, Phase::Success),
-                                    Err(e) => {
-                                        log::error!("inject: {e:#}");
-                                        set_phase(&shared, Phase::Error);
-                                    }
-                                }
-                            }
-                            Ok(_) => {
-                                log::info!("controller: nothing recognized");
-                                set_phase(&shared, Phase::Hidden);
-                            }
-                            Err(e) => {
-                                log::error!("asr: {e:#}");
-                                set_phase(&shared, Phase::Error);
-                            }
-                        }
+                        set_phase(&shared, finish_utterance(&asr_tx));
                         ui.wake();
                     }
                 }
             }
         })
         .expect("spawn controller thread");
+}
+
+/// Settles the utterance and types it the old way when no live route reached
+/// the focused window.
+fn finish_utterance(asr_tx: &mpsc::Sender<AsrCommand>) -> Phase {
+    let (reply_tx, reply_rx) = mpsc::channel();
+    let _ = asr_tx.send(AsrCommand::End { reply: reply_tx });
+    // Generous: the very first utterance may wait for the model download.
+    let ended = reply_rx
+        .recv_timeout(Duration::from_secs(600))
+        .map_err(anyhow::Error::from)
+        .and_then(|result| result);
+    match ended {
+        Ok(Ended { text, .. }) if text.trim().is_empty() => {
+            log::info!("controller: nothing recognized");
+            Phase::Hidden
+        }
+        Ok(Ended { text, outcome }) => {
+            log::info!("controller: \"{text}\"");
+            match outcome {
+                Outcome::Delivered => Phase::Success,
+                Outcome::FocusLost => Phase::Error,
+                Outcome::NoTextField { text } => match inject::type_text(text.trim()) {
+                    Ok(()) => Phase::Success,
+                    Err(e) => {
+                        log::error!("inject: {e:#}");
+                        Phase::Error
+                    }
+                },
+            }
+        }
+        Err(e) => {
+            log::error!("asr: {e:#}");
+            Phase::Error
+        }
+    }
 }
 
 /// Whether the model should be loaded onto the GPU.

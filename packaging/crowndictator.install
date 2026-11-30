@@ -7,8 +7,10 @@ must be in the input group. Add yourself, then log out and in again:
     sudo usermod -aG input "$USER"
 
 The shortcut, microphone and GPU switch come from ~/.config/crownos/input.ron,
-which Settings > Input writes. The Parakeet TDT model downloads from Hugging
-Face on first use: about 700 MB for the CPU (int8) variant, 2.5 GB for CUDA.
+which Settings > Input writes.
+
+Words appear in the focused text field while you speak. The Nemotron Speech Streaming model downloads from Hugging Face on first use:
+about 640 MB for the CPU (int8) variant, 1.3 GB for CUDA (fp16).
 
 MESSAGE
 }
