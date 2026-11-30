@@ -17,7 +17,7 @@ pkgbase=crowndictator
 pkgname=(crowndictator crowndictator-cuda)
 pkgver=0.2.3
 pkgrel=1
-pkgdesc="Push-to-talk voice dictation for Wayland, transcribed locally with Parakeet TDT"
+pkgdesc="Push-to-talk voice dictation for Wayland with live, self-correcting text, recognized locally"
 arch=(x86_64)
 url="https://github.com/Crown-OS/crowndictator"
 license=(MIT)
@@ -41,9 +41,11 @@ build() {
 }
 
 package_crowndictator() {
-  depends=(glibc gcc-libs libglvnd libxkbcommon wayland vulkan-icd-loader pipewire
-           wtype wl-clipboard libnotify)
-  optdepends=('ydotool: type through uinput where the compositor has no virtual keyboard (needs ydotoold)'
+  depends=(glibc gcc-libs libglvnd libxkbcommon wayland vulkan-icd-loader pipewire)
+  optdepends=('wtype: type the text where the compositor has neither input-method-v2 nor virtual-keyboard'
+              'ydotool: type through uinput where the compositor has no virtual keyboard (needs ydotoold)'
+              'wl-clipboard: copy the text when nothing can type it'
+              'libnotify: say that the text was copied'
               'crowndictator-cuda: transcribe on NVIDIA GPUs')
   install=crowndictator.install
 

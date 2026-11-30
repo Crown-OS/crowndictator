@@ -1,10 +1,10 @@
 //! crowndictator — push-to-talk dictation for Wayland.
 //!
-//! Hold the shortcut, speak, release: the recording is transcribed locally
-//! with NVIDIA Parakeet TDT 0.6B v2 (ONNX Runtime, CUDA when available)
-//! and typed into the focused window. A small waveform pill rendered
-//! through crownui sits at the bottom of the screen while it listens
-//! and thinks.
+//! Hold the shortcut and speak: the words appear in the focused text field
+//! while you talk, and the last few change in place when the recognizer hears
+//! more. Recognition is local, with NVIDIA Nemotron Speech Streaming 0.6B
+//! (ONNX Runtime, CUDA when available). A small waveform pill rendered through
+//! crownui sits at the bottom of the screen while it listens.
 //!
 //! The shortcut — along with the switch that turns the whole thing off, which
 //! microphone to record from, and whether to use the GPU — comes from
@@ -13,7 +13,7 @@
 //!
 //! Debug modes:
 //!   crowndictator --demo              cycle overlay states with fake audio
-//!   crowndictator --transcribe f.wav  run the ASR pipeline on a wav file
+//!   crowndictator --transcribe f.wav  stream a wav file and print each update
 //!   crowndictator --cpu               skip CUDA even if available
 
 mod asr;
@@ -23,6 +23,7 @@ mod hotkey;
 mod inject;
 mod settings;
 mod state;
+mod transcribe_file;
 mod util;
 mod wav;
 mod waveform;
@@ -41,18 +42,10 @@ fn main() -> Result<()> {
         let path = args
             .get(i + 1)
             .ok_or_else(|| anyhow!("--transcribe needs a wav path"))?;
-        let samples = wav::read_wav_16k(std::path::Path::new(path))?;
-        log::info!("loaded {:.1}s of audio", samples.len() as f32 / 16_000.0);
         // One shot, so the backend is decided here and now: the flag, else
         // whatever the user configured for the daemon.
         let prefer_gpu = !force_cpu && settings::load().dictation_gpu;
-        let mut engine = asr::Engine::load(prefer_gpu)?;
-        log::info!(
-            "engine backend: {}",
-            if engine.gpu { "CUDA" } else { "CPU" }
-        );
-        println!("{}", engine.transcribe(&samples)?);
-        return Ok(());
+        return transcribe_file::transcribe(std::path::Path::new(path), prefer_gpu);
     }
 
     let shared = state::new_shared();

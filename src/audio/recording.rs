@@ -1,4 +1,5 @@
-//! A push-to-talk recording: the microphone is open only while it lasts.
+//! A push-to-talk recording: the microphone is open only while it lasts, and
+//! its audio goes on at 16 kHz while the user speaks.
 
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -9,6 +10,8 @@ use crownui_audio::{
     StreamState, sources,
 };
 
+use streaming_asr::Decimator;
+
 use super::envelope::WaveEnvelope;
 use super::source_choice::capture_source;
 use crate::state::{Shared, push_wave};
@@ -17,34 +20,35 @@ use crate::state::{Shared, push_wave};
 /// spectral smearing heavier models leave behind, which costs the recognizer
 /// more than the noise did.
 const ENHANCEMENT: Enhancement = Enhancement::Light;
-/// Hard cap on the recording (5 min at 48 kHz ≈ 55 MB of f32), a whole number
-/// of frames.
-const MAX_SAMPLES: usize = SAMPLE_RATE as usize * 300;
-const EXPECTED_SAMPLES: usize = SAMPLE_RATE as usize * 8;
 /// Well inside the one second of frames the capture ring holds.
 const POLL_INTERVAL: Duration = Duration::from_millis(20);
 
 pub struct Recording {
     microphone: MicrophoneStream,
-    collector: JoinHandle<Vec<f32>>,
+    collector: JoinHandle<Duration>,
 }
 
 impl Recording {
-    /// Close the microphone and return what it captured: mono at
-    /// [`SAMPLE_RATE`].
-    pub fn stop(self) -> Vec<f32> {
+    /// Closes the microphone, after the last audio has gone out. Returns how
+    /// long the recording was.
+    pub fn stop(self) -> Duration {
         log_outcome(&self.microphone.state().borrow());
         drop(self.microphone);
         self.collector.join().unwrap_or_else(|_| {
             log::error!("audio: the collector thread panicked");
-            Vec::new()
+            Duration::ZERO
         })
     }
 }
 
 /// Open the microphone named in `input.ron` (`None` for the system default)
-/// and start capturing. Loudness is streamed into `shared` for the overlay.
-pub fn start(shared: Shared, wanted: Option<&str>) -> Result<Recording> {
+/// and start capturing. Loudness goes into `shared` for the overlay, and the
+/// audio, at 16 kHz, to `on_audio`.
+pub fn start(
+    shared: Shared,
+    wanted: Option<&str>,
+    on_audio: impl FnMut(Vec<f32>) + Send + 'static,
+) -> Result<Recording> {
     let mut options = MicrophoneOptions::default().enhancement(ENHANCEMENT);
     if let Some(source) = capture_source(wanted, &sources().borrow()) {
         log::info!("audio: capturing from '{}'", source.as_str());
@@ -56,7 +60,7 @@ pub fn start(shared: Shared, wanted: Option<&str>) -> Result<Recording> {
         .context("the microphone's frames were already taken")?;
     let collector = thread::Builder::new()
         .name("audio".into())
-        .spawn(move || collect(frames, &shared))
+        .spawn(move || collect(frames, &shared, on_audio))
         .context("spawn the audio collector thread")?;
     Ok(Recording {
         microphone,
@@ -72,21 +76,25 @@ pub fn watch_sources() {
 
 /// Drain frames until the capture thread is gone, which is when the
 /// [`MicrophoneStream`] is dropped.
-fn collect(mut frames: FrameConsumer, shared: &Shared) -> Vec<f32> {
-    let mut samples = Vec::with_capacity(EXPECTED_SAMPLES);
+fn collect(mut frames: FrameConsumer, shared: &Shared, mut on_audio: impl FnMut(Vec<f32>)) -> Duration {
+    let mut decimator = Decimator::default();
     let mut envelope = WaveEnvelope::default();
+    let mut captured = 0usize;
     loop {
         let finished = frames.is_abandoned();
+        let mut audio = Vec::new();
         while let Ok(frame) = frames.pop() {
-            if samples.len() < MAX_SAMPLES {
-                samples.extend_from_slice(&frame.samples);
-            }
+            captured += frame.samples.len();
+            decimator.push(&frame.samples, &mut audio);
             if let Some(loudness) = envelope.push(&frame.samples) {
                 push_wave(shared, loudness);
             }
         }
+        if !audio.is_empty() {
+            on_audio(audio);
+        }
         if finished {
-            return samples;
+            return Duration::from_secs_f64(captured as f64 / f64::from(SAMPLE_RATE));
         }
         thread::sleep(POLL_INTERVAL);
     }
@@ -106,8 +114,9 @@ fn log_outcome(state: &StreamState) {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Arc, Mutex};
+
     use super::*;
-    use crate::audio::resample_to_16k;
     use crate::state::new_shared;
 
     const RECORDING_LENGTH: Duration = Duration::from_secs(3);
@@ -115,9 +124,16 @@ mod tests {
     #[test]
     #[ignore = "needs PipeWire and a microphone"]
     fn records_audible_16k_audio_from_the_default_microphone() -> Result<()> {
-        let recording = start(new_shared(), None)?;
+        let received = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&received);
+        let recording = start(new_shared(), None, move |audio| {
+            if let Ok(mut samples) = sink.lock() {
+                samples.extend(audio);
+            }
+        })?;
         thread::sleep(RECORDING_LENGTH);
-        let samples_16k = resample_to_16k(&recording.stop(), SAMPLE_RATE);
+        recording.stop();
+        let samples_16k = received.lock().map(|samples| samples.clone()).unwrap_or_default();
 
         let seconds = samples_16k.len() as f32 / 16_000.0;
         let peak = samples_16k.iter().fold(0.0f32, |peak, s| peak.max(s.abs()));

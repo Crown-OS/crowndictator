@@ -1,3 +1,7 @@
 /target
 /.impeller_cache
 /profile.json.gz
+__pycache__/
+/packaging/pkg/
+/packaging/src/
+/packaging/*.pkg.tar.zst

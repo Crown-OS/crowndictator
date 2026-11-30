@@ -1,0 +1,16 @@
+[package]
+name = "streaming-asr"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Cache-aware streaming speech recognition with self-correcting partial text"
+
+[dependencies]
+ort = { version = "=2.0.0-rc.15", features = ["cuda"] }
+hf-hub = { version = "0.4", default-features = false, features = ["ureq", "rustls-tls"] }
+realfft = "3.5.1"
+dirs = "6"
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+log.workspace = true

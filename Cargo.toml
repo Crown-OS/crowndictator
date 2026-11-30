@@ -1,11 +1,32 @@
+[workspace]
+resolver = "3"
+members = [".", "crates/streaming-asr", "crates/text-delivery"]
+
+[workspace.package]
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+streaming-asr = { path = "crates/streaming-asr" }
+text-delivery = { path = "crates/text-delivery" }
+anyhow = "1"
+thiserror = "2"
+log = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+unicode-segmentation = "1"
+
 [package]
 name = "crowndictator"
 version = "0.1.0"
-edition = "2024"
-description = "Push-to-talk voice dictation for Wayland"
-license = "MIT"
+edition.workspace = true
+license.workspace = true
+description = "Push-to-talk voice dictation for Wayland, with live text that corrects itself"
 
 [dependencies]
+streaming-asr.workspace = true
+text-delivery.workspace = true
+
 # Overlay: a layer surface drawn by Impeller (linked statically, as the bar and
 # dock do) and fed from the worker threads through tokio.
 crownui = { path = "../crownui/crownui", default-features = false, features = [
@@ -19,25 +40,15 @@ tokio = { version = "1", features = ["sync"] }
 # all written by the settings panel's Input page and followed live from here.
 crownos-config = { path = "../crownos-config", default-features = false }
 
-# ASR
-ort = { version = "=2.0.0-rc.15", features = ["cuda"] }
-hf-hub = { version = "0.4", default-features = false, features = [
-  "ureq",
-  "rustls-tls",
-] }
-
 # Audio: PipeWire capture, noise-suppressed by crown-voiced when it runs.
 crownui-audio = { package = "audio", path = "../crownui/audio" }
 
 # Hotkey
 evdev = "0.13"
 
-# Misc
-anyhow = "1"
-log = "0.4"
+anyhow.workspace = true
+log.workspace = true
 env_logger = "0.11"
-dirs = "6"
-unicode-segmentation = "1"
 
 [dev-dependencies]
 capture = { path = "../crownui/capture" }

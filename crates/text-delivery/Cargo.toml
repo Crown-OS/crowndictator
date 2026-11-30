@@ -1,0 +1,15 @@
+[package]
+name = "text-delivery"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Put live, self-correcting text into the focused Wayland text field"
+
+[dependencies]
+wayland-client = "0.31.15"
+wayland-protocols = { version = "0.32.13", features = ["client", "unstable"] }
+wayland-protocols-misc = { version = "0.3.12", features = ["client"] }
+rustix = { version = "1.1.4", features = ["event", "fs", "pipe"] }
+thiserror.workspace = true
+log.workspace = true
+unicode-segmentation.workspace = true
