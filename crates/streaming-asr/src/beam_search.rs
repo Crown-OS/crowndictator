@@ -203,22 +203,24 @@ impl BeamSearch {
     }
 }
 
-/// Sorts by score, merges hypotheses with the same tokens, keeps `beam`.
+/// Merges the hypotheses with the same tokens, then keeps the `beam` best. Two
+/// alignments of the same tokens are one hypothesis, so their scores are added
+/// before any of them is dropped.
 fn keep_best(hypotheses: &mut Vec<Hypothesis>, beam: usize) {
-    hypotheses.sort_unstable_by(|a, b| b.score.total_cmp(&a.score));
-    let mut kept: Vec<Hypothesis> = Vec::with_capacity(beam);
+    let mut merged: Vec<Hypothesis> = Vec::with_capacity(hypotheses.len());
     for hypothesis in hypotheses.drain(..) {
-        if let Some(existing) = kept
+        if let Some(existing) = merged
             .iter_mut()
             .find(|existing| existing.tokens == hypothesis.tokens)
         {
             existing.score = log_add(existing.score, hypothesis.score);
-        } else if kept.len() < beam {
-            kept.push(hypothesis);
+        } else {
+            merged.push(hypothesis);
         }
     }
-    kept.sort_unstable_by(|a, b| b.score.total_cmp(&a.score));
-    *hypotheses = kept;
+    merged.sort_unstable_by(|a, b| b.score.total_cmp(&a.score));
+    merged.truncate(beam);
+    *hypotheses = merged;
 }
 
 /// The `count` most likely tokens of a row, blank left out.
@@ -401,6 +403,33 @@ mod tests {
         search.settle_all(&mut settled);
         assert_eq!(settled, expected);
         Ok(())
+    }
+
+    fn hypothesis(tokens: &[u32], score: f32) -> Hypothesis {
+        Hypothesis {
+            tokens: tokens.to_vec(),
+            score,
+            state: state_after(tokens.last().copied()),
+        }
+    }
+
+    #[test]
+    fn equal_tokens_merge_before_the_beam_is_cut() {
+        let mut hypotheses = vec![
+            hypothesis(&[0], -2.7),
+            hypothesis(&[1, 2, 3], -2.8),
+            hypothesis(&[1, 2], -2.9),
+            hypothesis(&[1, 2], -2.9),
+        ];
+        keep_best(&mut hypotheses, 2);
+        let kept: Vec<(&[u32], f32)> = hypotheses
+            .iter()
+            .map(|kept| (kept.tokens.as_slice(), kept.score))
+            .collect();
+        assert_eq!(kept.len(), 2);
+        assert_eq!(kept[0].0, [1, 2], "two alignments of [1, 2] add up");
+        assert!((kept[0].1 - log_add(-2.9, -2.9)).abs() < 1e-6);
+        assert_eq!(kept[1].0, [0]);
     }
 
     #[test]
