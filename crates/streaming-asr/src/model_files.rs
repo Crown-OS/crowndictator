@@ -68,7 +68,9 @@ impl ModelFiles {
         match &self.source {
             Source::Directory(directory) => Ok(directory.join(file)),
             Source::Hub(repository) => {
-                log::info!("asr: fetching {file} from {MODEL_REPOSITORY} (once; about 0.6 to 1.2 GB)");
+                log::info!(
+                    "asr: fetching {file} from {MODEL_REPOSITORY} (once; about 0.6 to 1.2 GB)"
+                );
                 Ok(repository.get(&file)?)
             }
         }
@@ -90,7 +92,9 @@ fn variant(file: &str, precision: Precision) -> String {
 fn local_directory() -> Option<PathBuf> {
     let directory = std::env::var_os(MODEL_DIRECTORY_VARIABLE)
         .map(PathBuf::from)
-        .or_else(|| dirs::cache_dir().map(|cache| cache.join("crowndictator/models").join(MODEL_NAME)))?;
+        .or_else(|| {
+            dirs::cache_dir().map(|cache| cache.join("crowndictator/models").join(MODEL_NAME))
+        })?;
     directory.join("config.json").is_file().then_some(directory)
 }
 
@@ -105,7 +109,13 @@ mod tests {
 
     #[test]
     fn variants_keep_the_stem() {
-        assert_eq!(variant("encoder.onnx", Precision::Int8), "encoder.int8.onnx");
-        assert_eq!(variant("encoder.onnx", Precision::Float16), "encoder.fp16.onnx");
+        assert_eq!(
+            variant("encoder.onnx", Precision::Int8),
+            "encoder.int8.onnx"
+        );
+        assert_eq!(
+            variant("encoder.onnx", Precision::Float16),
+            "encoder.fp16.onnx"
+        );
     }
 }

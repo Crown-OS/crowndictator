@@ -85,11 +85,15 @@ impl Transducer for OnnxTransducer {
             .ok_or_else(|| AsrError::Model("the decoder returned no state".into()))
     }
 
-    fn predict(&mut self, steps: &[(u32, &DecoderState)]) -> Result<Vec<Rc<DecoderState>>, AsrError> {
+    fn predict(
+        &mut self,
+        steps: &[(u32, &DecoderState)],
+    ) -> Result<Vec<Rc<DecoderState>>, AsrError> {
         let batch = steps.len();
         let (layers, hidden) = (self.layers, self.hidden);
         self.tokens.clear();
-        self.tokens.extend(steps.iter().map(|&(token, _)| i64::from(token)));
+        self.tokens
+            .extend(steps.iter().map(|&(token, _)| i64::from(token)));
         for buffer in [&mut self.hidden_batch, &mut self.cell_batch] {
             buffer.clear();
             buffer.resize(layers * batch * hidden, 0.0);
@@ -99,8 +103,10 @@ impl Transducer for OnnxTransducer {
                 let target = (layer * batch + row) * hidden;
                 let hidden_range = self.layer_range(false, layer);
                 let cell_range = self.layer_range(true, layer);
-                self.hidden_batch[target..target + hidden].copy_from_slice(&state.recurrent[hidden_range]);
-                self.cell_batch[target..target + hidden].copy_from_slice(&state.recurrent[cell_range]);
+                self.hidden_batch[target..target + hidden]
+                    .copy_from_slice(&state.recurrent[hidden_range]);
+                self.cell_batch[target..target + hidden]
+                    .copy_from_slice(&state.recurrent[cell_range]);
             }
         }
 
@@ -131,7 +137,12 @@ impl Transducer for OnnxTransducer {
             .collect())
     }
 
-    fn joint(&mut self, frame: &[f32], states: &[&DecoderState], log_probs: &mut Vec<f32>) -> Result<(), AsrError> {
+    fn joint(
+        &mut self,
+        frame: &[f32],
+        states: &[&DecoderState],
+        log_probs: &mut Vec<f32>,
+    ) -> Result<(), AsrError> {
         let batch = states.len();
         self.encoded_batch.clear();
         self.prediction_batch.clear();

@@ -82,7 +82,15 @@ mod tests {
     fn filters_cover_the_spectrum_in_order() {
         let filters = mel_filterbank(16_000.0, 512, 128);
         assert_eq!(filters.len(), 128);
-        assert!(filters.windows(2).all(|pair| pair[0].first_bin <= pair[1].first_bin));
-        assert!(filters.iter().all(|filter| filter.weights.iter().any(|&w| w > 0.0)));
+        assert!(
+            filters
+                .windows(2)
+                .all(|pair| pair[0].first_bin <= pair[1].first_bin)
+        );
+        assert!(
+            filters
+                .iter()
+                .all(|filter| filter.weights.iter().any(|&w| w > 0.0))
+        );
     }
 }

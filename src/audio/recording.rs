@@ -76,7 +76,11 @@ pub fn watch_sources() {
 
 /// Drain frames until the capture thread is gone, which is when the
 /// [`MicrophoneStream`] is dropped.
-fn collect(mut frames: FrameConsumer, shared: &Shared, mut on_audio: impl FnMut(Vec<f32>)) -> Duration {
+fn collect(
+    mut frames: FrameConsumer,
+    shared: &Shared,
+    mut on_audio: impl FnMut(Vec<f32>),
+) -> Duration {
     let mut decimator = Decimator::default();
     let mut envelope = WaveEnvelope::default();
     let mut captured = 0usize;
@@ -133,7 +137,10 @@ mod tests {
         })?;
         thread::sleep(RECORDING_LENGTH);
         recording.stop();
-        let samples_16k = received.lock().map(|samples| samples.clone()).unwrap_or_default();
+        let samples_16k = received
+            .lock()
+            .map(|samples| samples.clone())
+            .unwrap_or_default();
 
         let seconds = samples_16k.len() as f32 / 16_000.0;
         let peak = samples_16k.iter().fold(0.0f32, |peak, s| peak.max(s.abs()));

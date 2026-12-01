@@ -29,15 +29,25 @@ impl Vocabulary {
             })
             .collect();
         entries.sort_unstable_by_key(|&(id, _)| id);
-        if entries.iter().enumerate().any(|(index, &(id, _))| index != id) {
+        if entries
+            .iter()
+            .enumerate()
+            .any(|(index, &(id, _))| index != id)
+        {
             return Err(AsrError::Model("vocab.txt ids are not 0..n".into()));
         }
-        let word_starts = entries.iter().map(|(_, piece)| piece.starts_with(WORD_START)).collect();
+        let word_starts = entries
+            .iter()
+            .map(|(_, piece)| piece.starts_with(WORD_START))
+            .collect();
         let pieces = entries
             .into_iter()
             .map(|(_, piece)| piece.replace(WORD_START, " ").into_boxed_str())
             .collect();
-        Ok(Self { pieces, word_starts })
+        Ok(Self {
+            pieces,
+            word_starts,
+        })
     }
 
     pub fn len(&self) -> usize {
@@ -49,7 +59,10 @@ impl Vocabulary {
     }
 
     pub fn starts_word(&self, token: u32) -> bool {
-        self.word_starts.get(token as usize).copied().unwrap_or(false)
+        self.word_starts
+            .get(token as usize)
+            .copied()
+            .unwrap_or(false)
     }
 
     pub fn append_text(&self, tokens: &[u32], text: &mut String) {

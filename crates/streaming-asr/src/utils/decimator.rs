@@ -44,7 +44,12 @@ impl Decimator {
 
 fn dot(samples: &[f32], taps: &[f32]) -> f32 {
     let mut lanes = [0.0f32; LANES];
-    for (sample_chunk, tap_chunk) in samples.as_chunks::<LANES>().0.iter().zip(taps.as_chunks::<LANES>().0) {
+    for (sample_chunk, tap_chunk) in samples
+        .as_chunks::<LANES>()
+        .0
+        .iter()
+        .zip(taps.as_chunks::<LANES>().0)
+    {
         for lane in 0..LANES {
             lanes[lane] += sample_chunk[lane] * tap_chunk[lane];
         }
@@ -93,7 +98,9 @@ mod tests {
 
     fn tone(frequency_hz: f64, samples: usize) -> Vec<f32> {
         (0..samples)
-            .map(|n| (2.0 * std::f64::consts::PI * frequency_hz * n as f64 / INPUT_RATE_HZ).sin() as f32)
+            .map(|n| {
+                (2.0 * std::f64::consts::PI * frequency_hz * n as f64 / INPUT_RATE_HZ).sin() as f32
+            })
             .collect()
     }
 
@@ -119,7 +126,10 @@ mod tests {
     #[test]
     fn the_piece_size_does_not_change_the_output() {
         let input = tone(440.0, 9_600);
-        assert_eq!(decimate_in_pieces(&input, 480), decimate_in_pieces(&input, 7));
+        assert_eq!(
+            decimate_in_pieces(&input, 480),
+            decimate_in_pieces(&input, 7)
+        );
     }
 
     #[test]

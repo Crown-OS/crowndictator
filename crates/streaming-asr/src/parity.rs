@@ -23,5 +23,10 @@ impl Fixture {
 fn read_floats(path: &Path) -> Option<Vec<f32>> {
     let bytes = std::fs::read(path).ok()?;
     let (chunks, _) = bytes.as_chunks::<4>();
-    Some(chunks.iter().map(|&chunk| f32::from_le_bytes(chunk)).collect())
+    Some(
+        chunks
+            .iter()
+            .map(|&chunk| f32::from_le_bytes(chunk))
+            .collect(),
+    )
 }

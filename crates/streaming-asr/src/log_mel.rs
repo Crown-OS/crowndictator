@@ -83,7 +83,8 @@ impl StreamingLogMel {
 
     /// Pads the end as a centered STFT does and appends the last frames.
     pub fn finish(&mut self, features: &mut Vec<f32>) -> usize {
-        self.pending.resize(self.pending.len() + self.n_fft / 2, 0.0);
+        self.pending
+            .resize(self.pending.len() + self.n_fft / 2, 0.0);
         let total_frames = self.received_samples / self.hop;
         self.emit_frames(total_frames, features)
     }
@@ -103,7 +104,8 @@ impl StreamingLogMel {
 
     fn analyze(&mut self, start: usize, features: &mut Vec<f32>) {
         let samples = &self.pending[start..start + self.n_fft];
-        for ((input, &sample), &weight) in self.frame.iter_mut().zip(samples).zip(&self.window[..]) {
+        for ((input, &sample), &weight) in self.frame.iter_mut().zip(samples).zip(&self.window[..])
+        {
             *input = sample * weight;
         }
         if self
@@ -135,7 +137,8 @@ fn centered_hann_window(length: usize, n_fft: usize) -> Box<[f32]> {
     let denominator = (length - 1) as f64;
     let mut window = vec![0.0f32; n_fft];
     for (index, weight) in window[offset..offset + length].iter_mut().enumerate() {
-        *weight = (0.5 - 0.5 * (2.0 * std::f64::consts::PI * index as f64 / denominator).cos()) as f32;
+        *weight =
+            (0.5 - 0.5 * (2.0 * std::f64::consts::PI * index as f64 / denominator).cos()) as f32;
     }
     window.into_boxed_slice()
 }
@@ -159,13 +162,19 @@ mod tests {
         let config = ModelConfig::for_tests();
         let audio = vec![0.1f32; 16_000];
         let features = features_in_pieces(&audio, 160);
-        assert_eq!(features.len(), audio.len() / config.hop_length * config.n_mels);
+        assert_eq!(
+            features.len(),
+            audio.len() / config.hop_length * config.n_mels
+        );
     }
 
     #[test]
     fn the_piece_size_does_not_change_the_features() {
         let audio: Vec<f32> = (0..8_000).map(|n| (n as f32 * 0.07).sin() * 0.3).collect();
-        assert_eq!(features_in_pieces(&audio, 160), features_in_pieces(&audio, 37));
+        assert_eq!(
+            features_in_pieces(&audio, 160),
+            features_in_pieces(&audio, 37)
+        );
     }
 
     #[test]
@@ -177,7 +186,12 @@ mod tests {
         let features = features_in_pieces(&fixture.audio, 320);
         let n_mels = ModelConfig::for_tests().n_mels;
         let masked_padding_frame = fixture.features.len() - features.len();
-        assert!(masked_padding_frame <= n_mels, "{} against {} values", features.len(), fixture.features.len());
+        assert!(
+            masked_padding_frame <= n_mels,
+            "{} against {} values",
+            features.len(),
+            fixture.features.len()
+        );
         let worst = features
             .iter()
             .zip(&fixture.features)

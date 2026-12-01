@@ -17,7 +17,10 @@ pub fn transcribe(path: &Path, prefer_gpu: bool) -> Result<()> {
     let seconds = samples.len() as f32 / MODEL_SAMPLE_RATE as f32;
     log::info!("loaded {seconds:.1}s of audio");
     let mut recognizer = StreamingRecognizer::load(prefer_gpu)?;
-    log::info!("backend: {}", if recognizer.uses_gpu() { "CUDA" } else { "CPU" });
+    log::info!(
+        "backend: {}",
+        if recognizer.uses_gpu() { "CUDA" } else { "CPU" }
+    );
 
     let mut stable = String::new();
     let mut slowest_ms = 0.0f32;
@@ -30,7 +33,10 @@ pub fn transcribe(path: &Path, prefer_gpu: bool) -> Result<()> {
         if let Some(transcript) = update {
             stable.push_str(transcript.newly_stable);
             let audio_at = ((index + 1) * CHUNK_SAMPLES) as f32 / MODEL_SAMPLE_RATE as f32;
-            println!("[{audio_at:6.2}s {chunk_ms:5.1} ms] {stable}\u{1b}[4m{}\u{1b}[0m", transcript.unstable);
+            println!(
+                "[{audio_at:6.2}s {chunk_ms:5.1} ms] {stable}\u{1b}[4m{}\u{1b}[0m",
+                transcript.unstable
+            );
         }
     }
     stable.push_str(recognizer.finish()?.newly_stable);

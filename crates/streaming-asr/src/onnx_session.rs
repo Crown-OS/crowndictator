@@ -23,7 +23,9 @@ pub enum Device {
 }
 
 pub fn open_session(path: &Path, device: Device, threads: usize) -> Result<Session, AsrError> {
-    let environment = ENVIRONMENT.as_ref().map_err(|error| AsrError::Onnx(error.clone()))?;
+    let environment = ENVIRONMENT
+        .as_ref()
+        .map_err(|error| AsrError::Onnx(error.clone()))?;
     let mut builder = Session::builder(environment)?
         .with_optimization_level(GraphOptimizationLevel::Level3)?
         .with_intra_threads(threads)?;

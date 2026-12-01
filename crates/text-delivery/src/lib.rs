@@ -32,15 +32,23 @@ pub enum Outcome {
     Delivered,
     /// No protocol reached the focused window; the caller can deliver `text`
     /// some other way.
-    NoTextField { text: String },
+    NoTextField {
+        text: String,
+    },
     /// Focus moved away while the user spoke, and the rest was dropped.
     FocusLost,
 }
 
 enum Command {
     Begin,
-    Update { newly_stable: String, unstable: String },
-    Finish { newly_stable: String, reply: Sender<Outcome> },
+    Update {
+        newly_stable: String,
+        unstable: String,
+    },
+    Finish {
+        newly_stable: String,
+        reply: Sender<Outcome>,
+    },
     Cancel,
 }
 
@@ -55,7 +63,8 @@ impl Delivery {
         let connection = Connection::connect_to_env()?;
         let (globals, queue) = registry_queue_init::<WaylandState>(&connection)?;
         let state = WaylandState::new(&globals, &queue.handle())?;
-        let wake = eventfd(0, EventfdFlags::CLOEXEC | EventfdFlags::NONBLOCK).map_err(std::io::Error::from)?;
+        let wake = eventfd(0, EventfdFlags::CLOEXEC | EventfdFlags::NONBLOCK)
+            .map_err(std::io::Error::from)?;
         let thread_wake = wake.try_clone()?;
         let (commands, receiver) = mpsc::channel();
         let thread = std::thread::Builder::new()
@@ -136,7 +145,9 @@ fn run(
     let mut drained = [0u8; 8];
     loop {
         queue.dispatch_pending(&mut state)?;
-        connection.flush().map_err(wayland_client::DispatchError::Backend)?;
+        connection
+            .flush()
+            .map_err(wayland_client::DispatchError::Backend)?;
         if let Some(guard) = queue.prepare_read() {
             let wayland_ready = {
                 let connection_fd = guard.connection_fd();
@@ -182,8 +193,14 @@ fn run(
 fn handle(state: &mut WaylandState, command: Command) {
     match command {
         Command::Begin => state.begin(),
-        Command::Update { newly_stable, unstable } => state.update(&newly_stable, &unstable),
-        Command::Finish { newly_stable, reply } => {
+        Command::Update {
+            newly_stable,
+            unstable,
+        } => state.update(&newly_stable, &unstable),
+        Command::Finish {
+            newly_stable,
+            reply,
+        } => {
             let _ = reply.send(state.finish(&newly_stable));
         }
         Command::Cancel => state.cancel(),

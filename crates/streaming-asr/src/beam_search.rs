@@ -24,10 +24,18 @@ pub trait Transducer {
     /// The state before the first token.
     fn start_state(&mut self) -> Result<Rc<DecoderState>, AsrError>;
     /// Feeds each token to the prediction network from its state, in one batch.
-    fn predict(&mut self, steps: &[(u32, &DecoderState)]) -> Result<Vec<Rc<DecoderState>>, AsrError>;
+    fn predict(
+        &mut self,
+        steps: &[(u32, &DecoderState)],
+    ) -> Result<Vec<Rc<DecoderState>>, AsrError>;
     /// Writes `states.len()` rows of `vocab_size` log probabilities of one
     /// encoder frame against each state.
-    fn joint(&mut self, frame: &[f32], states: &[&DecoderState], log_probs: &mut Vec<f32>) -> Result<(), AsrError>;
+    fn joint(
+        &mut self,
+        frame: &[f32],
+        states: &[&DecoderState],
+        log_probs: &mut Vec<f32>,
+    ) -> Result<(), AsrError>;
 }
 
 #[derive(Clone)]
@@ -76,7 +84,11 @@ impl BeamSearch {
         self.hypotheses.first().map_or(&[], |best| &best.tokens)
     }
 
-    pub fn advance(&mut self, transducer: &mut impl Transducer, frame: &[f32]) -> Result<(), AsrError> {
+    pub fn advance(
+        &mut self,
+        transducer: &mut impl Transducer,
+        frame: &[f32],
+    ) -> Result<(), AsrError> {
         let blank = transducer.blank() as usize;
         let vocab_size = transducer.vocab_size();
         let mut consumed: Vec<Hypothesis> = Vec::with_capacity(self.beam * 2);
@@ -86,7 +98,10 @@ impl BeamSearch {
             if emitting.is_empty() {
                 break;
             }
-            let states: Vec<&DecoderState> = emitting.iter().map(|hypothesis| &*hypothesis.state).collect();
+            let states: Vec<&DecoderState> = emitting
+                .iter()
+                .map(|hypothesis| &*hypothesis.state)
+                .collect();
             transducer.joint(frame, &states, &mut self.log_probs)?;
 
             let may_emit = round < self.max_symbols;
@@ -156,14 +171,19 @@ impl BeamSearch {
             shared.min(common_prefix_len(&best.tokens, &other.tokens))
         });
         let next_word_starts_everywhere = shared > 0
-            && self
-                .hypotheses
-                .iter()
-                .all(|hypothesis| hypothesis.tokens.get(shared).is_some_and(|&token| starts_word(token)));
+            && self.hypotheses.iter().all(|hypothesis| {
+                hypothesis
+                    .tokens
+                    .get(shared)
+                    .is_some_and(|&token| starts_word(token))
+            });
         let word_boundary = if next_word_starts_everywhere {
             shared
         } else {
-            match (1..shared).rev().find(|&index| starts_word(best.tokens[index])) {
+            match (1..shared)
+                .rev()
+                .find(|&index| starts_word(best.tokens[index]))
+            {
                 Some(boundary) => boundary,
                 None => return,
             }
@@ -188,7 +208,10 @@ fn keep_best(hypotheses: &mut Vec<Hypothesis>, beam: usize) {
     hypotheses.sort_unstable_by(|a, b| b.score.total_cmp(&a.score));
     let mut kept: Vec<Hypothesis> = Vec::with_capacity(beam);
     for hypothesis in hypotheses.drain(..) {
-        if let Some(existing) = kept.iter_mut().find(|existing| existing.tokens == hypothesis.tokens) {
+        if let Some(existing) = kept
+            .iter_mut()
+            .find(|existing| existing.tokens == hypothesis.tokens)
+        {
             existing.score = log_add(existing.score, hypothesis.score);
         } else if kept.len() < beam {
             kept.push(hypothesis);
@@ -247,10 +270,21 @@ mod tests {
         fn start_state(&mut self) -> Result<Rc<DecoderState>, AsrError> {
             Ok(state_after(None))
         }
-        fn predict(&mut self, steps: &[(u32, &DecoderState)]) -> Result<Vec<Rc<DecoderState>>, AsrError> {
-            Ok(steps.iter().map(|&(token, _)| state_after(Some(token))).collect())
+        fn predict(
+            &mut self,
+            steps: &[(u32, &DecoderState)],
+        ) -> Result<Vec<Rc<DecoderState>>, AsrError> {
+            Ok(steps
+                .iter()
+                .map(|&(token, _)| state_after(Some(token)))
+                .collect())
         }
-        fn joint(&mut self, frame: &[f32], states: &[&DecoderState], log_probs: &mut Vec<f32>) -> Result<(), AsrError> {
+        fn joint(
+            &mut self,
+            frame: &[f32],
+            states: &[&DecoderState],
+            log_probs: &mut Vec<f32>,
+        ) -> Result<(), AsrError> {
             let table = &self.frames[frame[0] as usize];
             log_probs.clear();
             for state in states {
@@ -298,22 +332,23 @@ mod tests {
     #[test]
     fn a_later_frame_can_change_the_best_hypothesis() -> Result<(), AsrError> {
         let mut transducer = ScriptedTransducer {
-            frames: vec![
-                after_emission(&[(0, 0.55), (1, 0.45)], 1.0),
-                {
-                    let mut table = frame(&[(BLANK, 1.0)]);
-                    table[0] = probabilities(&[(0, 0.2), (1, 0.2), (2, 0.2), (3, 0.2), (BLANK, 0.2)]);
-                    table[1] = probabilities(&[(BLANK, 0.95)]);
-                    table
-                },
-            ],
+            frames: vec![after_emission(&[(0, 0.55), (1, 0.45)], 1.0), {
+                let mut table = frame(&[(BLANK, 1.0)]);
+                table[0] = probabilities(&[(0, 0.2), (1, 0.2), (2, 0.2), (3, 0.2), (BLANK, 0.2)]);
+                table[1] = probabilities(&[(BLANK, 0.95)]);
+                table
+            }],
         };
         let mut search = BeamSearch::new(2, 1);
         search.reset(&mut transducer)?;
         search.advance(&mut transducer, &[0.0])?;
         assert_eq!(search.best_tokens(), [0]);
         search.advance(&mut transducer, &[1.0])?;
-        assert_eq!(search.best_tokens(), [1], "the second frame makes the first guess unlikely");
+        assert_eq!(
+            search.best_tokens(),
+            [1],
+            "the second frame makes the first guess unlikely"
+        );
         Ok(())
     }
 
@@ -330,7 +365,11 @@ mod tests {
         let starts_word = |token: u32| token != 1;
         let mut settled = Vec::new();
         search.settle(starts_word, &mut settled);
-        assert_eq!(settled, [0, 1], "token 1 continues the word that token 0 starts");
+        assert_eq!(
+            settled,
+            [0, 1],
+            "token 1 continues the word that token 0 starts"
+        );
         assert_eq!(search.best_tokens(), [2]);
 
         search.settle_all(&mut settled);

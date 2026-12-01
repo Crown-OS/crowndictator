@@ -139,7 +139,8 @@ impl StreamingRecognizer {
         let chunk = self.chunk_mel_frames() * self.config.n_mels;
         let partial = self.features.len() % chunk;
         if partial != 0 {
-            self.features.resize(self.features.len() + chunk - partial, 0.0);
+            self.features
+                .resize(self.features.len() + chunk - partial, 0.0);
         }
         self.encode_ready_chunks()?;
         self.search.settle_all(&mut self.settled);
@@ -170,7 +171,9 @@ impl StreamingRecognizer {
                 return Ok(encoded_any);
             }
             self.encoded.clear();
-            let width = self.encoder.encode(&self.features[..needed], &mut self.encoded)?;
+            let width = self
+                .encoder
+                .encode(&self.features[..needed], &mut self.encoded)?;
             self.features.drain(..needed);
             self.chunks_encoded += 1;
             for frame in self.encoded.chunks_exact(width) {
@@ -182,7 +185,8 @@ impl StreamingRecognizer {
 
     fn collect_text(&mut self) {
         let vocabulary = &self.vocabulary;
-        self.search.settle(|token| vocabulary.starts_word(token), &mut self.settled);
+        self.search
+            .settle(|token| vocabulary.starts_word(token), &mut self.settled);
 
         self.newly_stable.clear();
         vocabulary.append_text(&self.settled, &mut self.newly_stable);
@@ -217,7 +221,10 @@ mod tests {
     fn word_error_rate(hypothesis: &str, reference: &str) -> f32 {
         let normalize = |text: &str| -> Vec<String> {
             text.split_whitespace()
-                .map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase())
+                .map(|word| {
+                    word.trim_matches(|c: char| !c.is_alphanumeric())
+                        .to_lowercase()
+                })
                 .filter(|word| !word.is_empty())
                 .collect()
         };
@@ -226,8 +233,11 @@ mod tests {
         for (row, reference_word) in reference.iter().enumerate() {
             let mut current = vec![row + 1; hypothesis.len() + 1];
             for (column, hypothesis_word) in hypothesis.iter().enumerate() {
-                let substitution = previous[column] + usize::from(reference_word != hypothesis_word);
-                current[column + 1] = substitution.min(previous[column + 1] + 1).min(current[column] + 1);
+                let substitution =
+                    previous[column] + usize::from(reference_word != hypothesis_word);
+                current[column + 1] = substitution
+                    .min(previous[column + 1] + 1)
+                    .min(current[column] + 1);
             }
             previous = current;
         }
@@ -268,7 +278,11 @@ mod tests {
             "{updates} updates, real-time factor {real_time_factor:.3}, slowest chunk {:.1} ms, WER {error_rate:.3}\n{stable}",
             slowest.as_secs_f32() * 1_000.0
         );
-        assert!(error_rate <= MAXIMUM_WORD_ERROR_RATE, "WER {error_rate} against {:?}", fixture.reference);
+        assert!(
+            error_rate <= MAXIMUM_WORD_ERROR_RATE,
+            "WER {error_rate} against {:?}",
+            fixture.reference
+        );
         assert!(real_time_factor < 1.0);
         Ok(())
     }

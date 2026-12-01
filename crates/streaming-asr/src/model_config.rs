@@ -102,7 +102,9 @@ impl ModelConfig {
                 layers: 1,
                 hidden: 2,
             },
-            joint: GraphFile { file: String::new() },
+            joint: GraphFile {
+                file: String::new(),
+            },
         }
     }
 }

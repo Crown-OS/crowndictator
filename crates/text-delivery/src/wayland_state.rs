@@ -53,11 +53,19 @@ pub struct WaylandState {
 
 impl WaylandState {
     pub fn new(globals: &GlobalList, queue: &QueueHandle<Self>) -> Result<Self, DeliveryError> {
-        let seat = globals.bind::<WlSeat, _, _>(queue, 1..=1, ()).map_err(|_| DeliveryError::NoSeat)?;
-        let input_method_manager = globals.bind::<ZwpInputMethodManagerV2, _, _>(queue, 1..=1, ()).ok();
-        let virtual_keyboard_manager = globals.bind::<ZwpVirtualKeyboardManagerV1, _, _>(queue, 1..=1, ()).ok();
+        let seat = globals
+            .bind::<WlSeat, _, _>(queue, 1..=1, ())
+            .map_err(|_| DeliveryError::NoSeat)?;
+        let input_method_manager = globals
+            .bind::<ZwpInputMethodManagerV2, _, _>(queue, 1..=1, ())
+            .ok();
+        let virtual_keyboard_manager = globals
+            .bind::<ZwpVirtualKeyboardManagerV1, _, _>(queue, 1..=1, ())
+            .ok();
         if input_method_manager.is_none() {
-            log::warn!("delivery: the compositor offers no zwp_input_method_v2; text is typed with keys");
+            log::warn!(
+                "delivery: the compositor offers no zwp_input_method_v2; text is typed with keys"
+            );
         }
         Ok(Self {
             seat,
@@ -98,7 +106,9 @@ impl WaylandState {
         let utterance = self.utterance.take().unwrap_or_default();
         self.release_input_method();
         match utterance.route {
-            Some(Route::Nowhere) => Outcome::NoTextField { text: utterance.stable },
+            Some(Route::Nowhere) => Outcome::NoTextField {
+                text: utterance.stable,
+            },
             Some(Route::FocusLost) => Outcome::FocusLost,
             _ => Outcome::Delivered,
         }
@@ -131,7 +141,9 @@ impl WaylandState {
         let Some(utterance) = self.utterance.as_mut() else {
             return;
         };
-        if utterance.route.is_none() && (!utterance.stable.is_empty() || !utterance.unstable.is_empty()) {
+        if utterance.route.is_none()
+            && (!utterance.stable.is_empty() || !utterance.unstable.is_empty())
+        {
             utterance.route = Some(Route::Undecided);
         }
         if utterance.route == Some(Route::Undecided) {
@@ -152,11 +164,16 @@ impl WaylandState {
         match utterance.route {
             Some(Route::InputMethod) => match &self.input_method {
                 Some(input_method) if input_method.is_active() => {
-                    input_method.show(&utterance.stable[utterance.committed..], &utterance.unstable);
+                    input_method.show(
+                        &utterance.stable[utterance.committed..],
+                        &utterance.unstable,
+                    );
                     utterance.committed = utterance.stable.len();
                 }
                 _ => {
-                    log::warn!("delivery: the text field lost focus; the rest of this utterance is dropped");
+                    log::warn!(
+                        "delivery: the text field lost focus; the rest of this utterance is dropped"
+                    );
                     utterance.route = Some(Route::FocusLost);
                 }
             },
@@ -192,7 +209,9 @@ impl WaylandState {
             return;
         };
         if input_method.is_unavailable() {
-            log::info!("delivery: another input method owns the seat; typing with keys from now on");
+            log::info!(
+                "delivery: another input method owns the seat; typing with keys from now on"
+            );
             self.seat_has_other_input_method = Some(input_method.into_object());
         } else {
             input_method.destroy();
@@ -201,7 +220,15 @@ impl WaylandState {
 }
 
 impl Dispatch<WlRegistry, GlobalListContents> for WaylandState {
-    fn event(_: &mut Self, _: &WlRegistry, _: <WlRegistry as wayland_client::Proxy>::Event, _: &GlobalListContents, _: &Connection, _: &QueueHandle<Self>) {}
+    fn event(
+        _: &mut Self,
+        _: &WlRegistry,
+        _: <WlRegistry as wayland_client::Proxy>::Event,
+        _: &GlobalListContents,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
 }
 
 delegate_noop!(WaylandState: ignore WlSeat);

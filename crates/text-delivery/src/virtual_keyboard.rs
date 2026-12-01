@@ -80,8 +80,11 @@ impl VirtualKeyboard {
         let mut writer = std::fs::File::from(file);
         writer.write_all(keymap.as_bytes())?;
         writer.write_all(&[0])?;
-        self.keyboard
-            .keymap(KeymapFormat::XkbV1.into(), writer.as_fd(), keymap.len() as u32 + 1);
+        self.keyboard.keymap(
+            KeymapFormat::XkbV1.into(),
+            writer.as_fd(),
+            keymap.len() as u32 + 1,
+        );
         self.keyboard.modifiers(0, 0, 0, 0);
         self.uploaded_keys = self.keys.len();
         Ok(())
@@ -131,7 +134,10 @@ fn keymap_text(keys: &[char]) -> String {
     for (index, &character) in keys.iter().enumerate() {
         let keycode = index as u32 + 1 + XKB_KEYCODE_OFFSET;
         keycodes.push_str(&format!("    <K{keycode}> = {keycode};\n"));
-        symbols.push_str(&format!("    key <K{keycode}> {{ [ {} ] }};\n", keysym_name(character)));
+        symbols.push_str(&format!(
+            "    key <K{keycode}> {{ [ {} ] }};\n",
+            keysym_name(character)
+        ));
     }
     let maximum = keys.len() as u32 + 1 + XKB_KEYCODE_OFFSET;
     format!(
@@ -169,7 +175,9 @@ mod tests {
 
     #[test]
     fn long_text_is_split_to_fit_a_keymap() {
-        let text: String = (0..600u32).filter_map(|offset| char::from_u32(0x4E00 + offset)).collect();
+        let text: String = (0..600u32)
+            .filter_map(|offset| char::from_u32(0x4E00 + offset))
+            .collect();
         let chunks: Vec<&str> = KeymapChunks::new(&text).collect();
         assert_eq!(chunks.concat(), text);
         assert!(chunks.len() >= 3);

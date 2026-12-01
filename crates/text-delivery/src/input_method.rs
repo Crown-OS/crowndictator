@@ -10,7 +10,9 @@
 //! seat's input method when any input method object is destroyed.
 
 use wayland_client::{Connection, Dispatch, QueueHandle};
-use wayland_protocols_misc::zwp_input_method_v2::client::zwp_input_method_v2::{Event, ZwpInputMethodV2};
+use wayland_protocols_misc::zwp_input_method_v2::client::zwp_input_method_v2::{
+    Event, ZwpInputMethodV2,
+};
 
 use crate::wayland_state::WaylandState;
 
@@ -61,7 +63,8 @@ impl InputMethod {
             self.object.commit_string(commit.to_owned());
         }
         let cursor = preedit.len() as i32;
-        self.object.set_preedit_string(preedit.to_owned(), cursor, cursor);
+        self.object
+            .set_preedit_string(preedit.to_owned(), cursor, cursor);
         self.object.commit(self.done_events);
     }
 
@@ -99,8 +102,9 @@ impl InputMethod {
 }
 
 fn needs_space_after(character_before_cursor: Option<char>) -> bool {
-    character_before_cursor
-        .is_some_and(|character| !character.is_whitespace() && !matches!(character, '(' | '[' | '{' | '"' | '\''))
+    character_before_cursor.is_some_and(|character| {
+        !character.is_whitespace() && !matches!(character, '(' | '[' | '{' | '"' | '\'')
+    })
 }
 
 impl Dispatch<ZwpInputMethodV2, ()> for WaylandState {
@@ -112,7 +116,11 @@ impl Dispatch<ZwpInputMethodV2, ()> for WaylandState {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let Some(input_method) = state.input_method.as_mut().filter(|input_method| input_method.object == *object) {
+        if let Some(input_method) = state
+            .input_method
+            .as_mut()
+            .filter(|input_method| input_method.object == *object)
+        {
             input_method.handle(event);
         }
     }

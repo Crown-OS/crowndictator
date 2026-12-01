@@ -54,7 +54,9 @@ struct Worker {
 impl Worker {
     fn new(prefer_gpu: Arc<AtomicBool>) -> Self {
         let delivery = Delivery::connect()
-            .inspect_err(|error| log::warn!("asr: no live text ({error}); text is typed when the chord comes up"))
+            .inspect_err(|error| {
+                log::warn!("asr: no live text ({error}); text is typed when the chord comes up")
+            })
             .ok();
         Self {
             prefer_gpu,
@@ -99,14 +101,19 @@ impl Worker {
                 .context("load the speech model")?;
             self.recognizer = Some(recognizer);
         }
-        self.recognizer.as_mut().ok_or_else(|| anyhow!("the speech model is not loaded"))
+        self.recognizer
+            .as_mut()
+            .ok_or_else(|| anyhow!("the speech model is not loaded"))
     }
 
     fn begin(&mut self) {
         if let Some(delivery) = &self.delivery {
             delivery.begin();
         }
-        match self.recognizer().and_then(|recognizer| Ok(recognizer.begin()?)) {
+        match self
+            .recognizer()
+            .and_then(|recognizer| Ok(recognizer.begin()?))
+        {
             Ok(()) => self.utterance = Some(String::new()),
             Err(error) => {
                 log::error!("asr: {error:#}");
@@ -116,7 +123,8 @@ impl Worker {
     }
 
     fn listen(&mut self, samples: &[f32]) {
-        let (Some(text), Some(recognizer)) = (self.utterance.as_mut(), self.recognizer.as_mut()) else {
+        let (Some(text), Some(recognizer)) = (self.utterance.as_mut(), self.recognizer.as_mut())
+        else {
             return;
         };
         match recognizer.push_audio(samples) {
@@ -136,8 +144,14 @@ impl Worker {
     }
 
     fn end(&mut self) -> Result<Ended> {
-        let mut text = self.utterance.take().ok_or_else(|| anyhow!("no utterance was being recognized"))?;
-        let recognizer = self.recognizer.as_mut().ok_or_else(|| anyhow!("the speech model is not loaded"))?;
+        let mut text = self
+            .utterance
+            .take()
+            .ok_or_else(|| anyhow!("no utterance was being recognized"))?;
+        let recognizer = self
+            .recognizer
+            .as_mut()
+            .ok_or_else(|| anyhow!("the speech model is not loaded"))?;
         let newly_stable = match recognizer.finish() {
             Ok(transcript) => transcript.newly_stable.to_owned(),
             Err(error) => {

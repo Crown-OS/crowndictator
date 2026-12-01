@@ -27,7 +27,13 @@ pub struct CacheAwareEncoder {
 }
 
 impl CacheAwareEncoder {
-    pub fn load(path: &Path, config: &EncoderConfig, n_mels: usize, device: Device, threads: usize) -> Result<Self, AsrError> {
+    pub fn load(
+        path: &Path,
+        config: &EncoderConfig,
+        n_mels: usize,
+        device: Device,
+        threads: usize,
+    ) -> Result<Self, AsrError> {
         let session = open_session(path, device, threads)?;
         let allocator = Allocator::new(&session, memory_info(device)?)?;
         let run_options = [
@@ -40,8 +46,12 @@ impl CacheAwareEncoder {
             .map(|state| {
                 let elements = element_count(state);
                 Ok(match state.dtype {
-                    StateType::Float32 => Tensor::from_array((state.shape.clone(), vec![0f32; elements]))?.into_dyn(),
-                    StateType::Int64 => Tensor::from_array((state.shape.clone(), vec![0i64; elements]))?.into_dyn(),
+                    StateType::Float32 => {
+                        Tensor::from_array((state.shape.clone(), vec![0f32; elements]))?.into_dyn()
+                    }
+                    StateType::Int64 => {
+                        Tensor::from_array((state.shape.clone(), vec![0i64; elements]))?.into_dyn()
+                    }
                 })
             })
             .collect::<Result<_, AsrError>>()?;
@@ -67,7 +77,8 @@ impl CacheAwareEncoder {
     pub fn encode(&mut self, features: &[f32], encoded: &mut Vec<f32>) -> Result<usize, AsrError> {
         let frames = features.len() / self.n_mels;
         let states = self.states.as_ref().unwrap_or(&self.zero_states);
-        let mut inputs: Vec<(Cow<'_, str>, SessionInputValue<'_>)> = Vec::with_capacity(states.len() + 1);
+        let mut inputs: Vec<(Cow<'_, str>, SessionInputValue<'_>)> =
+            Vec::with_capacity(states.len() + 1);
         inputs.push((
             Cow::Borrowed(self.config.features_input.as_str()),
             TensorRef::from_array_view(([1, frames, self.n_mels], features))?.into(),
@@ -83,9 +94,9 @@ impl CacheAwareEncoder {
             .states
             .iter()
             .map(|state| {
-                outputs
-                    .remove(&state.output)
-                    .ok_or_else(|| AsrError::Model(format!("the encoder gave no `{}`", state.output)))
+                outputs.remove(&state.output).ok_or_else(|| {
+                    AsrError::Model(format!("the encoder gave no `{}`", state.output))
+                })
             })
             .collect::<Result<Vec<_>, AsrError>>()?;
         let encoded_value = outputs
@@ -98,7 +109,11 @@ impl CacheAwareEncoder {
         let (shape, values) = encoded_value.try_extract_tensor::<f32>()?;
         let width = match shape[..] {
             [_, _, width] => width.max(1) as usize,
-            _ => return Err(AsrError::Model(format!("encoded frames have shape {shape:?}"))),
+            _ => {
+                return Err(AsrError::Model(format!(
+                    "encoded frames have shape {shape:?}"
+                )));
+            }
         };
         encoded.extend_from_slice(values);
         Ok(width)
@@ -106,7 +121,10 @@ impl CacheAwareEncoder {
 }
 
 /// Run options that write every cache output into a buffer of its own.
-fn cache_outputs(allocator: &Allocator, states: &[StateTensor]) -> Result<RunOptions<HasSelectedOutputs>, AsrError> {
+fn cache_outputs(
+    allocator: &Allocator,
+    states: &[StateTensor],
+) -> Result<RunOptions<HasSelectedOutputs>, AsrError> {
     let mut selector = OutputSelector::default();
     for state in states {
         let shape: Vec<i64> = state.shape.clone();
@@ -128,5 +146,10 @@ fn memory_info(device: Device) -> Result<MemoryInfo<'static>, AsrError> {
         Device::Cpu => AllocationDevice::CPU,
         Device::Cuda => AllocationDevice::CUDA,
     };
-    Ok(MemoryInfo::new(allocation_device, 0, AllocatorType::Device, MemoryType::Default)?)
+    Ok(MemoryInfo::new(
+        allocation_device,
+        0,
+        AllocatorType::Device,
+        MemoryType::Default,
+    )?)
 }
