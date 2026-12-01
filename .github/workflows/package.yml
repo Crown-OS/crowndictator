@@ -55,6 +55,7 @@ jobs:
     needs: package
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
+    permissions: {}
     steps:
       - env:
           GH_TOKEN: ${{ secrets.CROWNOS_ISO_DISPATCH_TOKEN }}
