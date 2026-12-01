@@ -32,7 +32,7 @@ pub fn transcribe(path: &Path, prefer_gpu: bool) -> Result<()> {
         slowest_ms = slowest_ms.max(chunk_ms);
         if let Some(transcript) = update {
             stable.push_str(transcript.newly_stable);
-            let audio_at = ((index + 1) * CHUNK_SAMPLES) as f32 / MODEL_SAMPLE_RATE as f32;
+            let audio_at = (index * CHUNK_SAMPLES + chunk.len()) as f32 / MODEL_SAMPLE_RATE as f32;
             println!(
                 "[{audio_at:6.2}s {chunk_ms:5.1} ms] {stable}\u{1b}[4m{}\u{1b}[0m",
                 transcript.unstable
