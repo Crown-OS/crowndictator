@@ -9,6 +9,7 @@ use crate::model_config::ModelConfig;
 use crate::model_files::{ModelFiles, Precision};
 use crate::onnx_session::{Device, cuda_usable};
 use crate::onnx_transducer::OnnxTransducer;
+use crate::utils::device_fallback::load_with_cpu_fallback;
 use crate::vocabulary::Vocabulary;
 
 const BEAM: usize = 4;
@@ -42,14 +43,28 @@ pub struct StreamingRecognizer {
 }
 
 impl StreamingRecognizer {
+    /// Loads the model on the GPU when `prefer_gpu` is set and CUDA starts,
+    /// else on the CPU. A GPU that fails while the encoder loads or warms up,
+    /// for example because it has too little free memory, also gives the CPU.
     pub fn load(prefer_gpu: bool) -> Result<Self, AsrError> {
         let started = std::time::Instant::now();
         let files = ModelFiles::locate()?;
-        let uses_gpu = prefer_gpu && cuda_usable(&files.decoder);
-        let (device, precision) = if uses_gpu {
-            (Device::Cuda, Precision::Float16)
-        } else {
-            (Device::Cpu, Precision::Int8)
+        let cuda_starts = prefer_gpu && cuda_usable(&files.decoder);
+        let recognizer =
+            load_with_cpu_fallback(cuda_starts, |device| Self::load_on(&files, device))?;
+        log::info!(
+            "asr: model ready on the {} in {:.1}s",
+            if recognizer.uses_gpu { "GPU" } else { "CPU" },
+            started.elapsed().as_secs_f32()
+        );
+        Ok(recognizer)
+    }
+
+    /// Loads the encoder for `device` and warms it up.
+    fn load_on(files: &ModelFiles, device: Device) -> Result<Self, AsrError> {
+        let precision = match device {
+            Device::Cuda => Precision::Float16,
+            Device::Cpu => Precision::Int8,
         };
         let config = files.config.clone();
         let encoder = CacheAwareEncoder::load(
@@ -81,15 +96,10 @@ impl StreamingRecognizer {
             unstable: String::new(),
             previous_unstable: String::new(),
             has_text: false,
-            uses_gpu,
+            uses_gpu: device == Device::Cuda,
             config,
         };
         recognizer.warm_up()?;
-        log::info!(
-            "asr: model ready on the {} in {:.1}s",
-            if uses_gpu { "GPU" } else { "CPU" },
-            started.elapsed().as_secs_f32()
-        );
         Ok(recognizer)
     }
 
