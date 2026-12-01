@@ -27,7 +27,7 @@ use std::time::Duration;
 
 use crownos_config::schema::Input;
 
-use text_delivery::Outcome;
+use text_delivery::{Abandoned, FinishTicket, Outcome};
 
 use crate::asr::{self, AsrCommand, Ended};
 use crate::audio;
@@ -41,6 +41,8 @@ use crate::util::wake::Wake;
 const MIN_UTTERANCE: Duration = Duration::from_millis(350);
 /// Model is dropped from (V)RAM after this long without dictation.
 const IDLE_TTL: Duration = Duration::from_secs(300);
+/// Generous: the very first utterance may wait for the model download.
+const END_TIMEOUT: Duration = Duration::from_secs(600);
 
 pub struct Options {
     /// `--cpu`: never use the GPU, whatever `input.ron` says.
@@ -169,13 +171,12 @@ pub fn spawn(shared: Shared, ui: Wake, opts: Options) {
 /// the focused window.
 fn finish_utterance(asr_tx: &mpsc::Sender<AsrCommand>) -> Phase {
     let (reply_tx, reply_rx) = mpsc::channel();
-    let _ = asr_tx.send(AsrCommand::End { reply: reply_tx });
-    // Generous: the very first utterance may wait for the model download.
-    let ended = reply_rx
-        .recv_timeout(Duration::from_secs(600))
-        .map_err(anyhow::Error::from)
-        .and_then(|result| result);
-    match ended {
+    let ticket = FinishTicket::default();
+    let _ = asr_tx.send(AsrCommand::End {
+        reply: reply_tx,
+        ticket: ticket.clone(),
+    });
+    match wait_for_end(&reply_rx, &ticket, END_TIMEOUT) {
         Ok(Ended { text, .. }) if text.trim().is_empty() => {
             log::info!("controller: nothing recognized");
             Phase::Hidden
@@ -185,6 +186,10 @@ fn finish_utterance(asr_tx: &mpsc::Sender<AsrCommand>) -> Phase {
             match outcome {
                 Outcome::Delivered => Phase::Success,
                 Outcome::FocusLost => Phase::Error,
+                Outcome::Failed(failure) => {
+                    log::error!("controller: the text was not delivered ({failure:?})");
+                    Phase::Error
+                }
                 Outcome::NoTextField { text } => match inject::type_text(text.trim()) {
                     Ok(()) => Phase::Success,
                     Err(e) => {
@@ -198,6 +203,32 @@ fn finish_utterance(asr_tx: &mpsc::Sender<AsrCommand>) -> Phase {
             log::error!("asr: {e:#}");
             Phase::Error
         }
+    }
+}
+
+/// Waits up to `timeout` for the recognition thread. When the time runs out
+/// before the thread starts to deliver the text, the thread takes the
+/// utterance back and no text goes out later. When the thread already started,
+/// its answer comes soon, because the delivery of the text has its own short
+/// limit.
+fn wait_for_end(
+    reply: &mpsc::Receiver<anyhow::Result<Ended>>,
+    ticket: &FinishTicket,
+    timeout: Duration,
+) -> anyhow::Result<Ended> {
+    match reply.recv_timeout(timeout) {
+        Ok(ended) => ended,
+        Err(mpsc::RecvTimeoutError::Disconnected) => {
+            Err(anyhow::anyhow!("the recognition thread stopped"))
+        }
+        Err(mpsc::RecvTimeoutError::Timeout) => match ticket.abandon() {
+            Abandoned::BeforeStart => Err(anyhow::anyhow!(
+                "the speech model did not answer in {timeout:?}; the utterance is dropped"
+            )),
+            Abandoned::AfterStart => reply
+                .recv()
+                .map_err(|_| anyhow::anyhow!("the recognition thread stopped"))?,
+        },
     }
 }
 
@@ -252,6 +283,39 @@ pub fn spawn_demo(shared: Shared, ui: Wake) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const SHORT_TIMEOUT: Duration = Duration::from_millis(50);
+
+    #[test]
+    fn a_late_answer_before_the_delivery_drops_the_utterance() {
+        let (_reply_tx, reply_rx) = mpsc::channel();
+        let ticket = FinishTicket::default();
+        assert!(wait_for_end(&reply_rx, &ticket, SHORT_TIMEOUT).is_err());
+        assert!(
+            !ticket.start(),
+            "the recognition thread must not deliver the text now"
+        );
+    }
+
+    #[test]
+    fn a_started_delivery_is_waited_for() -> anyhow::Result<()> {
+        let (reply_tx, reply_rx) = mpsc::channel();
+        let ticket = FinishTicket::default();
+        assert!(ticket.start(), "the recognition thread starts the delivery");
+        let recognition = std::thread::spawn(move || {
+            std::thread::sleep(SHORT_TIMEOUT * 2);
+            let _ = reply_tx.send(Ok(Ended {
+                text: "hello".into(),
+                outcome: Outcome::Delivered,
+            }));
+        });
+        let ended = wait_for_end(&reply_rx, &ticket, SHORT_TIMEOUT)?;
+        assert_eq!(ended.text, "hello");
+        recognition
+            .join()
+            .map_err(|_| anyhow::anyhow!("the recognition thread panicked"))?;
+        Ok(())
+    }
 
     /// The flag is the stronger statement of the two.
     #[test]

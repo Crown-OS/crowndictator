@@ -3,7 +3,14 @@
 //!
 //! The thread owns the model. It loads it when an utterance starts and drops it
 //! (freeing VRAM and RAM) after an idle timeout or when the backend
-//! preference changes.
+//! preference changes. A change during an utterance waits until the utterance
+//! ends. When the model cannot load at the start, the audio is kept, and the
+//! end of the utterance tries the load again and recognizes all of it.
+
+mod live_text;
+mod speech_model;
+#[cfg(test)]
+mod tests;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -11,19 +18,25 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
+use live_text::LiveText;
+use speech_model::SpeechModel;
 use streaming_asr::StreamingRecognizer;
-use text_delivery::{Delivery, Outcome};
+use text_delivery::{Delivery, FinishTicket, Outcome};
 
 pub enum AsrCommand {
-    /// Drop the model, so that the next command loads it for the backend the
+    /// Drop the model, so that the next utterance loads it for the backend the
     /// user chose.
     Unload,
     /// A new utterance starts.
     Begin,
     /// More 16 kHz audio of the utterance.
     Audio(Vec<f32>),
-    /// The chord came up: settle the text and report where it went.
-    End { reply: Sender<Result<Ended>> },
+    /// The chord came up: settle the text and report where it went. The text
+    /// goes out only when `ticket` says that the controller still waits.
+    End {
+        reply: Sender<Result<Ended>>,
+        ticket: FinishTicket,
+    },
     /// The press was too short to be speech: take back what was shown.
     Cancel,
 }
@@ -37,32 +50,53 @@ pub fn spawn(prefer_gpu: Arc<AtomicBool>, idle_ttl: Duration) -> Sender<AsrComma
     let (commands, receiver) = mpsc::channel();
     let spawned = std::thread::Builder::new()
         .name("asr".into())
-        .spawn(move || Worker::new(prefer_gpu).run(&receiver, idle_ttl));
+        .spawn(move || {
+            let delivery = Delivery::connect()
+                .inspect_err(|error| {
+                    log::warn!("asr: no live text ({error}); text is typed when the chord comes up")
+                })
+                .ok();
+            let load_model = move || {
+                StreamingRecognizer::load(prefer_gpu.load(Ordering::Relaxed))
+                    .context("load the speech model")
+            };
+            Worker::new(load_model, delivery).run(&receiver, idle_ttl);
+        });
     if let Err(error) = spawned {
         log::error!("asr: cannot start the recognition thread: {error}");
     }
     commands
 }
 
-struct Worker {
-    prefer_gpu: Arc<AtomicBool>,
-    recognizer: Option<StreamingRecognizer>,
-    delivery: Option<Delivery>,
-    utterance: Option<String>,
+enum Utterance {
+    /// Recognized while the user speaks. `text` is the settled text so far.
+    Streaming { text: String },
+    /// The model did not load at the start; the audio waits for the end.
+    Recording { audio: Vec<f32> },
 }
 
-impl Worker {
-    fn new(prefer_gpu: Arc<AtomicBool>) -> Self {
-        let delivery = Delivery::connect()
-            .inspect_err(|error| {
-                log::warn!("asr: no live text ({error}); text is typed when the chord comes up")
-            })
-            .ok();
+struct Worker<Model, Live, Load> {
+    load_model: Load,
+    recognizer: Option<Model>,
+    delivery: Option<Live>,
+    utterance: Option<Utterance>,
+    /// The backend changed during the utterance.
+    unload_after_utterance: bool,
+}
+
+impl<Model, Live, Load> Worker<Model, Live, Load>
+where
+    Model: SpeechModel,
+    Live: LiveText,
+    Load: FnMut() -> Result<Model>,
+{
+    fn new(load_model: Load, delivery: Option<Live>) -> Self {
         Self {
-            prefer_gpu,
+            load_model,
             recognizer: None,
             delivery,
             utterance: None,
+            unload_after_utterance: false,
         }
     }
 
@@ -74,17 +108,7 @@ impl Worker {
                 commands.recv_timeout(idle_ttl)
             };
             match command {
-                Ok(AsrCommand::Unload) => {
-                    if self.recognizer.take().is_some() {
-                        log::info!("asr: backend changed, model unloaded");
-                    }
-                }
-                Ok(AsrCommand::Begin) => self.begin(),
-                Ok(AsrCommand::Audio(samples)) => self.listen(&samples),
-                Ok(AsrCommand::End { reply }) => {
-                    let _ = reply.send(self.end());
-                }
-                Ok(AsrCommand::Cancel) => self.cancel(),
+                Ok(command) => self.handle(command),
                 Err(RecvTimeoutError::Timeout) => {
                     if self.recognizer.take().is_some() {
                         log::info!("asr: idle for {idle_ttl:?}, model unloaded");
@@ -95,59 +119,120 @@ impl Worker {
         }
     }
 
-    fn recognizer(&mut self) -> Result<&mut StreamingRecognizer> {
-        if self.recognizer.is_none() {
-            let recognizer = StreamingRecognizer::load(self.prefer_gpu.load(Ordering::Relaxed))
-                .context("load the speech model")?;
-            self.recognizer = Some(recognizer);
+    fn handle(&mut self, command: AsrCommand) {
+        match command {
+            AsrCommand::Unload => {
+                if self.utterance.is_some() {
+                    self.unload_after_utterance = true;
+                } else if self.recognizer.take().is_some() {
+                    log::info!("asr: backend changed, model unloaded");
+                }
+            }
+            AsrCommand::Begin => self.begin(),
+            AsrCommand::Audio(samples) => self.listen(&samples),
+            AsrCommand::End { reply, ticket } => {
+                let ended = self.end(&ticket);
+                self.unload_if_requested();
+                let _ = reply.send(ended);
+            }
+            AsrCommand::Cancel => {
+                self.cancel();
+                self.unload_if_requested();
+            }
         }
-        self.recognizer
-            .as_mut()
-            .ok_or_else(|| anyhow!("the speech model is not loaded"))
+    }
+
+    fn unload_if_requested(&mut self) {
+        if std::mem::take(&mut self.unload_after_utterance) && self.recognizer.take().is_some() {
+            log::info!("asr: backend changed, model unloaded");
+        }
+    }
+
+    /// Loads the model when needed and starts an utterance in it.
+    fn start_recognition(&mut self) -> Result<&mut Model> {
+        let recognizer = match self.recognizer.take() {
+            Some(recognizer) => recognizer,
+            None => (self.load_model)()?,
+        };
+        let recognizer = self.recognizer.insert(recognizer);
+        recognizer.begin()?;
+        Ok(recognizer)
     }
 
     fn begin(&mut self) {
-        if let Some(delivery) = &self.delivery {
-            delivery.begin();
-        }
-        match self
-            .recognizer()
-            .and_then(|recognizer| Ok(recognizer.begin()?))
-        {
-            Ok(()) => self.utterance = Some(String::new()),
+        match self.start_recognition() {
+            Ok(_) => {
+                if let Some(delivery) = &self.delivery {
+                    delivery.begin();
+                }
+                self.utterance = Some(Utterance::Streaming {
+                    text: String::new(),
+                });
+            }
             Err(error) => {
-                log::error!("asr: {error:#}");
-                self.utterance = None;
+                log::error!("asr: {error:#}; the audio is kept for the end of the utterance");
+                self.utterance = Some(Utterance::Recording { audio: Vec::new() });
             }
         }
     }
 
     fn listen(&mut self, samples: &[f32]) {
-        let (Some(text), Some(recognizer)) = (self.utterance.as_mut(), self.recognizer.as_mut())
-        else {
-            return;
-        };
-        match recognizer.push_audio(samples) {
-            Ok(Some(transcript)) => {
-                text.push_str(transcript.newly_stable);
-                if let Some(delivery) = &self.delivery {
-                    delivery.update(transcript.newly_stable, transcript.unstable);
+        match self.utterance.as_mut() {
+            Some(Utterance::Streaming { text }) => {
+                let Some(recognizer) = self.recognizer.as_mut() else {
+                    return;
+                };
+                match recognizer.push_audio(samples) {
+                    Ok(Some(transcript)) => {
+                        text.push_str(transcript.newly_stable);
+                        if let Some(delivery) = &self.delivery {
+                            delivery.update(transcript.newly_stable, transcript.unstable);
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        log::error!("asr: recognition failed: {error}");
+                        self.recognizer = None;
+                        self.cancel();
+                    }
                 }
             }
-            Ok(None) => {}
-            Err(error) => {
-                log::error!("asr: recognition failed: {error}");
-                self.recognizer = None;
-                self.cancel();
-            }
+            Some(Utterance::Recording { audio }) => audio.extend_from_slice(samples),
+            None => {}
         }
     }
 
-    fn end(&mut self) -> Result<Ended> {
-        let mut text = self
-            .utterance
-            .take()
-            .ok_or_else(|| anyhow!("no utterance was being recognized"))?;
+    fn end(&mut self, ticket: &FinishTicket) -> Result<Ended> {
+        match self.utterance.take() {
+            Some(Utterance::Streaming { text }) => self.finish(text, ticket),
+            Some(Utterance::Recording { audio }) => self.recognize_recording(&audio, ticket),
+            None => Err(anyhow!("no utterance was being recognized")),
+        }
+    }
+
+    /// The model did not load when the utterance started: loads it now and
+    /// recognizes the whole recording.
+    fn recognize_recording(&mut self, audio: &[f32], ticket: &FinishTicket) -> Result<Ended> {
+        let recognizer = self.start_recognition()?;
+        let (newly_stable, unstable) = match recognizer.push_audio(audio) {
+            Ok(Some(transcript)) => (
+                transcript.newly_stable.to_owned(),
+                transcript.unstable.to_owned(),
+            ),
+            Ok(None) => (String::new(), String::new()),
+            Err(error) => {
+                self.recognizer = None;
+                return Err(error.into());
+            }
+        };
+        if let Some(delivery) = &self.delivery {
+            delivery.begin();
+            delivery.update(&newly_stable, &unstable);
+        }
+        self.finish(newly_stable, ticket)
+    }
+
+    fn finish(&mut self, mut text: String, ticket: &FinishTicket) -> Result<Ended> {
         let recognizer = self
             .recognizer
             .as_mut()
@@ -162,6 +247,14 @@ impl Worker {
                 return Err(error.into());
             }
         };
+        if !ticket.start() {
+            if let Some(delivery) = &self.delivery {
+                delivery.cancel();
+            }
+            return Err(anyhow!(
+                "the controller stopped waiting; the utterance is taken back"
+            ));
+        }
         text.push_str(&newly_stable);
         let outcome = match &self.delivery {
             Some(delivery) => delivery.finish(&newly_stable),
@@ -171,8 +264,9 @@ impl Worker {
     }
 
     fn cancel(&mut self) {
-        self.utterance = None;
-        if let Some(delivery) = &self.delivery {
+        if let Some(Utterance::Streaming { .. }) = self.utterance.take()
+            && let Some(delivery) = &self.delivery
+        {
             delivery.cancel();
         }
     }
