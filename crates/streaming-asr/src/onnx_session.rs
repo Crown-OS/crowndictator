@@ -22,11 +22,16 @@ pub enum Device {
     Cuda,
 }
 
-pub fn open_session(path: &Path, device: Device, threads: usize) -> Result<Session, AsrError> {
-    let environment = ENVIRONMENT
+/// The ONNX Runtime environment of the process. ONNX Runtime allows one, so a program that
+/// runs more models gives this one to all its sessions.
+pub fn environment() -> Result<&'static Environment, AsrError> {
+    ENVIRONMENT
         .as_ref()
-        .map_err(|error| AsrError::Onnx(error.clone()))?;
-    let mut builder = Session::builder(environment)?
+        .map_err(|error| AsrError::Onnx(error.clone()))
+}
+
+pub fn open_session(path: &Path, device: Device, threads: usize) -> Result<Session, AsrError> {
+    let mut builder = Session::builder(environment()?)?
         .with_optimization_level(GraphOptimizationLevel::Level3)?
         .with_intra_threads(threads)?;
     if device == Device::Cuda {

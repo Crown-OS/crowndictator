@@ -5,8 +5,15 @@ edition.workspace = true
 license.workspace = true
 description = "Cache-aware streaming speech recognition with self-correcting partial text"
 
+[features]
+default = ["bundled-onnxruntime"]
+# Links the prebuilt ONNX Runtime that ort downloads (ort's default features), as
+# crowndictator ships it. Without it the program gives ONNX Runtime itself, for example
+# with ort's `load-dynamic` and the onnxruntime package of the system.
+bundled-onnxruntime = ["ort/default"]
+
 [dependencies]
-ort = { version = "=2.0.0-rc.15", features = ["cuda"] }
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "cuda"] }
 hf-hub = { version = "0.4", default-features = false, features = ["ureq", "rustls-tls"] }
 realfft = "3.5.1"
 dirs = "6"

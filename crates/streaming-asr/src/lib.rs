@@ -20,6 +20,7 @@ pub mod utils;
 mod vocabulary;
 
 pub use error::AsrError;
+pub use onnx_session::environment;
 pub use recognizer::{StreamingRecognizer, Transcript};
 pub use utils::decimator::Decimator;
 
