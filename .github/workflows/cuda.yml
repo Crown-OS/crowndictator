@@ -1,0 +1,47 @@
+name: CUDA package
+
+on:
+  push:
+    tags: ['cuda-v*']
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    name: build and publish
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # makepkg runs with --nodeps, so the makedepends of the PKGBUILD come from here.
+      - uses: Crown-OS/.github/.github/actions/prepare-workspace@7782bb20fb0c0957f3d65765893b76513edd7e33
+        with:
+          packages: libevdev openssl pipewire
+
+      - name: CUDA package
+        run: |
+          if [[ $GITHUB_REF_TYPE == tag ]]; then
+            version=${GITHUB_REF_NAME#cuda-v}
+            sed -i "s/^pkgver=.*/pkgver=${version//-/_}/" crowndictator/packaging/PKGBUILD
+          fi
+          useradd --create-home builder
+          mkdir -p out
+          chown -R builder .
+          runuser -u builder -- rustup default stable
+          cd crowndictator/packaging
+          runuser -u builder -- env PKGDEST="$GITHUB_WORKSPACE/out" makepkg --nodeps --noconfirm
+
+      - name: Verify and publish the x86-64 CUDA provider and matching binary
+        working-directory: out
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pacman -Qp crowndictator-cuda-*.pkg.tar.zst
+          sha256sum *.pkg.tar.zst > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --latest=false \
+            --title "Crowndictator with NVIDIA CUDA for x86-64" \
+            --notes "Optional acceleration for compatible NVIDIA systems. Apple Silicon and Snapdragon use the CPU build." \
+            SHA256SUMS *.pkg.tar.zst
