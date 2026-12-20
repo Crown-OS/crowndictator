@@ -47,11 +47,20 @@ impl StreamingRecognizer {
     /// else on the CPU. A GPU that fails while the encoder loads or warms up,
     /// for example because it has too little free memory, also gives the CPU.
     pub fn load(prefer_gpu: bool) -> Result<Self, AsrError> {
+        Self::load_files(prefer_gpu, &ModelFiles::locate()?)
+    }
+
+    /// Load only the configured directory or the local Crowndictator cache.
+    /// A missing export fails before any model hub client is created.
+    pub fn load_local(prefer_gpu: bool) -> Result<Self, AsrError> {
+        Self::load_files(prefer_gpu, &ModelFiles::local()?)
+    }
+
+    fn load_files(prefer_gpu: bool, files: &ModelFiles) -> Result<Self, AsrError> {
         let started = std::time::Instant::now();
-        let files = ModelFiles::locate()?;
         let cuda_starts = prefer_gpu && cuda_usable(&files.decoder);
         let recognizer =
-            load_with_cpu_fallback(cuda_starts, |device| Self::load_on(&files, device))?;
+            load_with_cpu_fallback(cuda_starts, |device| Self::load_on(files, device))?;
         log::info!(
             "asr: model ready on the {} in {:.1}s",
             if recognizer.uses_gpu { "GPU" } else { "CPU" },

@@ -39,16 +39,7 @@ impl ModelFiles {
     /// CUDA starts, which the small decoder graph is used to find out.
     pub fn locate() -> Result<Self, AsrError> {
         match local_directory() {
-            Some(directory) => {
-                let config = ModelConfig::load(&directory.join("config.json"))?;
-                Ok(Self {
-                    decoder: directory.join(&config.decoder.file),
-                    joint: directory.join(&config.joint.file),
-                    vocabulary: directory.join("vocab.txt"),
-                    config,
-                    source: Source::Directory(directory),
-                })
-            }
+            Some(directory) => Self::from_directory(directory),
             None => {
                 let repository = Api::new()?.model(MODEL_REPOSITORY.to_owned());
                 let config = ModelConfig::load(&repository.get("config.json")?)?;
@@ -61,6 +52,26 @@ impl ModelFiles {
                 })
             }
         }
+    }
+
+    pub fn local() -> Result<Self, AsrError> {
+        let directory = local_directory().ok_or_else(|| {
+            AsrError::Model(
+                "no local speech recognition model; install the crowndictator model first".into(),
+            )
+        })?;
+        Self::from_directory(directory)
+    }
+
+    fn from_directory(directory: PathBuf) -> Result<Self, AsrError> {
+        let config = ModelConfig::load(&directory.join("config.json"))?;
+        Ok(Self {
+            decoder: directory.join(&config.decoder.file),
+            joint: directory.join(&config.joint.file),
+            vocabulary: directory.join("vocab.txt"),
+            config,
+            source: Source::Directory(directory),
+        })
     }
 
     pub fn encoder(&self, precision: Precision) -> Result<PathBuf, AsrError> {
