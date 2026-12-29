@@ -78,6 +78,21 @@ mod tests {
     }
 
     #[test]
+    fn interim_corrections_replace_whole_graphemes_on_both_backends() {
+        for (previous, target, expected) in [
+            ("cafe", "cafe\u{301}", edit(1, 1, "e\u{301}")),
+            ("cafe\u{301}\r\n", "café\n", edit(2, 5, "é\n")),
+            ("flag 🇮", "flag 🇮🇳", edit(1, 4, "🇮🇳")),
+            ("go 👩", "go 👩‍💻", edit(1, 4, "👩‍💻")),
+        ] {
+            let correction = diff(previous, target);
+            assert_eq!(correction, expected);
+            let retained = &previous[..previous.len() - correction.delete_bytes];
+            assert_eq!(format!("{retained}{}", correction.insert), target);
+        }
+    }
+
+    #[test]
     fn noop_only_when_identical() {
         assert!(diff("same", "same").is_noop());
         assert!(!diff("same", "sam").is_noop());
