@@ -138,13 +138,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_model_transcribe_and_cpu_flags_in_any_order() {
+    fn parses_model_transcribe_and_cpu_flags_in_any_order() -> Result<()> {
         let args: Vec<String> = ["--model", "parakeet", "--transcribe", "clip.wav", "--cpu"]
             .into_iter()
             .map(String::from)
             .collect();
         assert_eq!(
-            parse_args(&args).unwrap(),
+            parse_args(&args)?,
             CliArgs {
                 force_cpu: true,
                 demo: false,
@@ -155,9 +155,10 @@ mod tests {
 
         let eq_args: Vec<String> = ["--model=nemotron"].into_iter().map(String::from).collect();
         assert_eq!(
-            parse_args(&eq_args).unwrap().model_override,
+            parse_args(&eq_args)?.model_override,
             Some(ModelId::NemotronSpeech06B)
         );
+        Ok(())
     }
 
     #[test]

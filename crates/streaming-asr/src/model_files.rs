@@ -285,22 +285,21 @@ mod tests {
     }
 
     #[test]
-    fn local_model_directories_stay_isolated_per_model() {
+    fn local_model_directories_stay_isolated_per_model() -> std::io::Result<()> {
         let root = std::env::temp_dir().join(format!("asr-model-dirs-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let nemotron_dir = root.join(ModelId::NemotronSpeech06B.cache_dir_name());
         let parakeet_dir = root.join(ModelId::ParakeetRealtime120M.cache_dir_name());
-        std::fs::create_dir_all(&nemotron_dir).unwrap();
-        std::fs::create_dir_all(&parakeet_dir).unwrap();
+        std::fs::create_dir_all(&nemotron_dir)?;
+        std::fs::create_dir_all(&parakeet_dir)?;
 
-        std::fs::write(nemotron_dir.join("config.json"), b"{}").unwrap();
-        std::fs::write(nemotron_dir.join("vocab.txt"), b"<unk> 0\n").unwrap();
-        std::fs::write(parakeet_dir.join("vocab.txt"), b"<unk>\n").unwrap();
+        std::fs::write(nemotron_dir.join("config.json"), b"{}")?;
+        std::fs::write(nemotron_dir.join("vocab.txt"), b"<unk> 0\n")?;
+        std::fs::write(parakeet_dir.join("vocab.txt"), b"<unk>\n")?;
         std::fs::write(
             parakeet_dir.join("parakeet_realtime_eou_120m.int8.onnx"),
             b"",
-        )
-        .unwrap();
+        )?;
 
         // Multi-model root resolves each model into its own cache directory.
         assert_eq!(
@@ -321,7 +320,7 @@ mod tests {
             None
         );
 
-        let _ = std::fs::remove_dir_all(&root);
+        std::fs::remove_dir_all(&root)
     }
 
     #[test]

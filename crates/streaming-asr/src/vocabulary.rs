@@ -123,9 +123,8 @@ mod tests {
     }
 
     #[test]
-    fn line_vocabulary_parses_ordered_pieces() {
-        let vocabulary = Vocabulary::parse_lines("<unk>\n▁hello\nworld\n<EOU>\n<EOB>\n")
-            .expect("parse line vocab");
+    fn line_vocabulary_parses_ordered_pieces() -> Result<(), AsrError> {
+        let vocabulary = Vocabulary::parse_lines("<unk>\n▁hello\nworld\n<EOU>\n<EOB>\n")?;
         assert_eq!(vocabulary.len(), 5);
         assert_eq!(vocabulary.piece(0), "<unk>");
         assert_eq!(vocabulary.piece(1), " hello");
@@ -133,6 +132,7 @@ mod tests {
         assert!(!vocabulary.starts_word(2));
         assert_eq!(vocabulary.piece(3), "<EOU>");
         assert_eq!(vocabulary.piece(4), "<EOB>");
+        Ok(())
     }
 
     #[test]

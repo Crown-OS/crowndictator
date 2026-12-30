@@ -330,7 +330,7 @@ fn trim_start_in_place(text: &mut String) {
 mod tests {
     use super::*;
 
-    fn test_vocab() -> Vocabulary {
+    fn test_vocab() -> Result<Vocabulary, AsrError> {
         let mut pieces = vec!["<unk>"; 1026];
         pieces[1] = "▁hel";
         pieces[2] = "lo";
@@ -341,12 +341,13 @@ mod tests {
         pieces[1024] = "<EOU>";
         pieces[1025] = "<EOB>";
         let text = pieces.join("\n");
-        Vocabulary::parse_lines(&text).expect("valid test vocabulary")
+        Vocabulary::parse_lines(&text)
     }
 
     #[test]
-    fn control_tokens_never_leak_and_word_boundaries_settle_incrementally() {
-        let vocab = test_vocab();
+    fn control_tokens_never_leak_and_word_boundaries_settle_incrementally() -> Result<(), AsrError>
+    {
+        let vocab = test_vocab()?;
         let mut stream = TokenStream::default();
 
         // First word plus start of second word: "hello" settles cleanly without leading space,
@@ -367,11 +368,12 @@ mod tests {
         assert!(stream.flush_words(&vocab, true));
         assert_eq!(stream.newly_stable, " good bye");
         assert_eq!(stream.unstable, "");
+        Ok(())
     }
 
     #[test]
-    fn silence_and_leading_control_tokens_produce_empty_text() {
-        let vocab = test_vocab();
+    fn silence_and_leading_control_tokens_produce_empty_text() -> Result<(), AsrError> {
+        let vocab = test_vocab()?;
         let mut stream = TokenStream::default();
 
         stream.push_chunk_tokens(&vocab, &[BLANK_TOKEN_ID, EOU_TOKEN_ID, 0], true);
@@ -379,6 +381,7 @@ mod tests {
         assert!(!stream.flush_words(&vocab, true));
         assert_eq!(stream.newly_stable, "");
         assert_eq!(stream.unstable, "");
+        Ok(())
     }
 
     #[test]
