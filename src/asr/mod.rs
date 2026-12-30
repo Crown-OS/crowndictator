@@ -12,21 +12,25 @@ mod speech_model;
 #[cfg(test)]
 mod tests;
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
 use live_text::LiveText;
 use speech_model::SpeechModel;
-use streaming_asr::StreamingRecognizer;
+use streaming_asr::{ModelId, StreamingRecognizer};
 use text_delivery::{Delivery, FinishTicket, Outcome};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ModelConfig {
+    pub model: ModelId,
+    pub prefer_gpu: bool,
+}
+
 pub enum AsrCommand {
-    /// Drop the model, so that the next utterance loads it for the backend the
-    /// user chose.
-    Unload,
+    /// Update the desired model or GPU preference; if an utterance is active,
+    /// wait until it finishes before dropping a mismatched recognizer.
+    Configure(ModelConfig),
     /// A new utterance starts.
     Begin,
     /// More 16 kHz audio of the utterance.
@@ -46,7 +50,7 @@ pub struct Ended {
     pub outcome: Outcome,
 }
 
-pub fn spawn(prefer_gpu: Arc<AtomicBool>, idle_ttl: Duration) -> Sender<AsrCommand> {
+pub fn spawn(initial: ModelConfig, idle_ttl: Duration) -> Sender<AsrCommand> {
     let (commands, receiver) = mpsc::channel();
     let spawned = std::thread::Builder::new()
         .name("asr".into())
@@ -56,11 +60,11 @@ pub fn spawn(prefer_gpu: Arc<AtomicBool>, idle_ttl: Duration) -> Sender<AsrComma
                     log::warn!("asr: no live text ({error}); text is typed when the chord comes up")
                 })
                 .ok();
-            let load_model = move || {
-                StreamingRecognizer::load(prefer_gpu.load(Ordering::Relaxed))
+            let load_model = move |config: ModelConfig| {
+                StreamingRecognizer::load_model(config.model, config.prefer_gpu)
                     .context("load the speech model")
             };
-            Worker::new(load_model, delivery).run(&receiver, idle_ttl);
+            Worker::new(initial, load_model, delivery).run(&receiver, idle_ttl);
         });
     if let Err(error) = spawned {
         log::error!("asr: cannot start the recognition thread: {error}");
@@ -76,27 +80,28 @@ enum Utterance {
 }
 
 struct Worker<Model, Live, Load> {
+    desired: ModelConfig,
+    loaded: Option<ModelConfig>,
     load_model: Load,
     recognizer: Option<Model>,
     delivery: Option<Live>,
     utterance: Option<Utterance>,
-    /// The backend changed during the utterance.
-    unload_after_utterance: bool,
 }
 
 impl<Model, Live, Load> Worker<Model, Live, Load>
 where
     Model: SpeechModel,
     Live: LiveText,
-    Load: FnMut() -> Result<Model>,
+    Load: FnMut(ModelConfig) -> Result<Model>,
 {
-    fn new(load_model: Load, delivery: Option<Live>) -> Self {
+    fn new(desired: ModelConfig, load_model: Load, delivery: Option<Live>) -> Self {
         Self {
+            desired,
+            loaded: None,
             load_model,
             recognizer: None,
             delivery,
             utterance: None,
-            unload_after_utterance: false,
         }
     }
 
@@ -110,7 +115,8 @@ where
             match command {
                 Ok(command) => self.handle(command),
                 Err(RecvTimeoutError::Timeout) => {
-                    if self.recognizer.take().is_some() {
+                    if self.recognizer.is_some() {
+                        self.drop_recognizer();
                         log::info!("asr: idle for {idle_ttl:?}, model unloaded");
                     }
                 }
@@ -121,42 +127,62 @@ where
 
     fn handle(&mut self, command: AsrCommand) {
         match command {
-            AsrCommand::Unload => {
-                if self.utterance.is_some() {
-                    self.unload_after_utterance = true;
-                } else if self.recognizer.take().is_some() {
-                    log::info!("asr: backend changed, model unloaded");
+            AsrCommand::Configure(next) => {
+                self.desired = next;
+                if self.utterance.is_none() {
+                    self.sync_loaded_config();
                 }
             }
             AsrCommand::Begin => self.begin(),
             AsrCommand::Audio(samples) => self.listen(&samples),
             AsrCommand::End { reply, ticket } => {
                 let ended = self.end(&ticket);
-                self.unload_if_requested();
+                self.sync_loaded_config();
                 let _ = reply.send(ended);
             }
             AsrCommand::Cancel => {
                 self.cancel();
-                self.unload_if_requested();
+                self.sync_loaded_config();
             }
         }
     }
 
-    fn unload_if_requested(&mut self) {
-        if std::mem::take(&mut self.unload_after_utterance) && self.recognizer.take().is_some() {
-            log::info!("asr: backend changed, model unloaded");
+    fn drop_recognizer(&mut self) {
+        self.recognizer = None;
+        self.loaded = None;
+    }
+
+    fn sync_loaded_config(&mut self) {
+        if self.loaded.is_some_and(|cfg| cfg != self.desired) && self.recognizer.is_some() {
+            self.drop_recognizer();
+            log::info!(
+                "asr: model configuration changed ({}, {}), model unloaded",
+                self.desired.model.display_name(),
+                if self.desired.prefer_gpu {
+                    "prefer GPU"
+                } else {
+                    "CPU"
+                }
+            );
         }
     }
 
     /// Loads the model when needed and starts an utterance in it.
     fn start_recognition(&mut self) -> Result<&mut Model> {
-        let recognizer = match self.recognizer.take() {
+        let config = self.desired;
+        if self.loaded != Some(config) {
+            self.drop_recognizer();
+        }
+        let mut recognizer = match self.recognizer.take() {
             Some(recognizer) => recognizer,
-            None => (self.load_model)()?,
+            None => (self.load_model)(config)?,
         };
-        let recognizer = self.recognizer.insert(recognizer);
-        recognizer.begin()?;
-        Ok(recognizer)
+        if let Err(error) = recognizer.begin() {
+            self.loaded = None;
+            return Err(error.into());
+        }
+        self.loaded = Some(config);
+        Ok(self.recognizer.insert(recognizer))
     }
 
     fn begin(&mut self) {
@@ -192,7 +218,7 @@ where
                     Ok(None) => {}
                     Err(error) => {
                         log::error!("asr: recognition failed: {error}");
-                        self.recognizer = None;
+                        self.drop_recognizer();
                         self.cancel();
                     }
                 }
@@ -221,7 +247,7 @@ where
             ),
             Ok(None) => (String::new(), String::new()),
             Err(error) => {
-                self.recognizer = None;
+                self.drop_recognizer();
                 return Err(error.into());
             }
         };
@@ -240,7 +266,7 @@ where
         let newly_stable = match recognizer.finish() {
             Ok(transcript) => transcript.newly_stable.to_owned(),
             Err(error) => {
-                self.recognizer = None;
+                self.drop_recognizer();
                 if let Some(delivery) = &self.delivery {
                     delivery.cancel();
                 }

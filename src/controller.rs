@@ -20,16 +20,15 @@
 //! * the backend preference goes to the ASR thread, which picks it up the next
 //!   time it loads the model — brought forward by unloading it now.
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::time::Duration;
 
-use crownos_config::schema::Input;
+use crownos_config::schema::{DictationModel, Input};
+use streaming_asr::ModelId;
 
 use text_delivery::{Abandoned, FinishTicket, Outcome};
 
-use crate::asr::{self, AsrCommand, Ended};
+use crate::asr::{self, AsrCommand, Ended, ModelConfig};
 use crate::audio;
 use crate::hotkey::{self, HotkeyEvent};
 use crate::inject;
@@ -51,6 +50,8 @@ pub struct Options {
     /// the command line for this run, and a settings file they may not even
     /// have open should not quietly override it.
     pub force_cpu: bool,
+    /// `--model <name>`: override `input.ron`'s `dictation_model` for this run.
+    pub model_override: Option<ModelId>,
 }
 
 /// Everything the controller loop waits on.
@@ -64,9 +65,8 @@ enum Event {
 pub fn spawn(shared: Shared, ui: Wake, opts: Options) {
     let mut input = settings::load();
 
-    // Shared with the ASR thread, which reads it whenever it loads the model.
-    let prefer_gpu = Arc::new(AtomicBool::new(gpu_wanted(&input, opts.force_cpu)));
-    let asr_tx = asr::spawn(prefer_gpu.clone(), IDLE_TTL);
+    let mut current_config = recognition_config(&input, &opts);
+    let asr_tx = asr::spawn(current_config, IDLE_TTL);
 
     let (tx, rx) = mpsc::channel::<Event>();
     let hotkeys = hotkey::spawn(
@@ -85,7 +85,7 @@ pub fn spawn(shared: Shared, ui: Wake, opts: Options) {
         let _ = tx.send(Event::Settings(new));
     });
 
-    announce(&input);
+    announce(&input, current_config.model);
     audio::watch_sources();
 
     std::thread::Builder::new()
@@ -106,17 +106,14 @@ pub fn spawn(shared: Shared, ui: Wake, opts: Options) {
                         // `Released` that stops the recording properly.
                         hotkeys.configure(new.dictation_hotkey, new.dictation_enabled);
 
-                        let gpu = gpu_wanted(&new, opts.force_cpu);
-                        if gpu != prefer_gpu.swap(gpu, Ordering::Relaxed) {
-                            // The resident model was built for the other
-                            // backend, so it is dropped now rather than left to
-                            // serve the next utterance from the backend the
-                            // user just turned off.
-                            let _ = asr_tx.send(AsrCommand::Unload);
+                        let next_config = recognition_config(&new, &opts);
+                        if next_config != current_config {
+                            current_config = next_config;
+                            let _ = asr_tx.send(AsrCommand::Configure(next_config));
                         }
 
                         input = new;
-                        announce(&input);
+                        announce(&input, current_config.model);
                     }
 
                     Event::Hotkey(HotkeyEvent::Pressed) => {
@@ -232,20 +229,41 @@ fn wait_for_end(
     }
 }
 
+/// Maps the persisted config enum into `streaming-asr`'s model selector.
+pub fn model_from_config(model: DictationModel) -> ModelId {
+    match model {
+        DictationModel::NemotronSpeech06B => ModelId::NemotronSpeech06B,
+        DictationModel::ParakeetRealtime120M => ModelId::ParakeetRealtime120M,
+    }
+}
+
 /// Whether the model should be loaded onto the GPU.
 fn gpu_wanted(input: &Input, force_cpu: bool) -> bool {
     !force_cpu && input.dictation_gpu
 }
 
+fn recognition_config(input: &Input, opts: &Options) -> ModelConfig {
+    ModelConfig {
+        model: opts
+            .model_override
+            .unwrap_or_else(|| model_from_config(input.dictation_model)),
+        prefer_gpu: gpu_wanted(input, opts.force_cpu),
+    }
+}
+
 /// Say what the daemon is now doing, so the log answers "why is nothing
 /// happening" without anybody opening the config file.
-fn announce(input: &Input) {
+fn announce(input: &Input, active_model: ModelId) {
     if !input.dictation_enabled {
         log::info!("dictation is switched off in input.ron");
     } else if input.dictation_hotkey.is_empty() {
         log::warn!("dictation is on but no shortcut is set in input.ron");
     } else {
-        log::info!("hold {} to dictate", input.dictation_hotkey);
+        log::info!(
+            "hold {} to dictate ({})",
+            input.dictation_hotkey,
+            active_model.display_name()
+        );
     }
 }
 
@@ -333,5 +351,55 @@ mod tests {
         assert!(!gpu_wanted(&off, false));
         assert!(!gpu_wanted(&on, true), "--cpu wins over the setting");
         assert!(!gpu_wanted(&off, true));
+    }
+
+    #[test]
+    fn recognition_config_honors_model_selection_and_cli_override() {
+        let nemotron = Input::default();
+        let parakeet = Input {
+            dictation_model: DictationModel::ParakeetRealtime120M,
+            dictation_gpu: false,
+            ..Input::default()
+        };
+
+        assert_eq!(
+            recognition_config(
+                &nemotron,
+                &Options {
+                    force_cpu: false,
+                    model_override: None,
+                },
+            ),
+            ModelConfig {
+                model: ModelId::NemotronSpeech06B,
+                prefer_gpu: true,
+            }
+        );
+        assert_eq!(
+            recognition_config(
+                &parakeet,
+                &Options {
+                    force_cpu: false,
+                    model_override: None,
+                },
+            ),
+            ModelConfig {
+                model: ModelId::ParakeetRealtime120M,
+                prefer_gpu: false,
+            }
+        );
+        assert_eq!(
+            recognition_config(
+                &nemotron,
+                &Options {
+                    force_cpu: true,
+                    model_override: Some(ModelId::ParakeetRealtime120M),
+                },
+            ),
+            ModelConfig {
+                model: ModelId::ParakeetRealtime120M,
+                prefer_gpu: false,
+            }
+        );
     }
 }
