@@ -13,6 +13,7 @@ mod model_config;
 mod model_files;
 mod onnx_session;
 mod onnx_transducer;
+mod parakeet_eou;
 #[cfg(test)]
 mod parity;
 mod recognizer;
@@ -20,6 +21,7 @@ pub mod utils;
 mod vocabulary;
 
 pub use error::AsrError;
+pub use model_files::ModelId;
 pub use onnx_session::environment;
 pub use recognizer::{StreamingRecognizer, Transcript};
 pub use utils::decimator::Decimator;

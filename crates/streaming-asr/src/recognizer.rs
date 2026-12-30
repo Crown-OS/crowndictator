@@ -6,9 +6,10 @@ use crate::cache_aware_encoder::CacheAwareEncoder;
 use crate::error::AsrError;
 use crate::log_mel::StreamingLogMel;
 use crate::model_config::ModelConfig;
-use crate::model_files::{ModelFiles, Precision};
+use crate::model_files::{ModelFiles, ModelId, Precision};
 use crate::onnx_session::{Device, cuda_usable};
 use crate::onnx_transducer::OnnxTransducer;
+use crate::parakeet_eou::ParakeetEou;
 use crate::utils::device_fallback::load_with_cpu_fallback;
 use crate::vocabulary::Vocabulary;
 
@@ -24,7 +25,97 @@ pub struct Transcript<'a> {
     pub unstable: &'a str,
 }
 
+enum Backend {
+    Nemotron(Box<NemotronRecognizer>),
+    ParakeetEou(Box<ParakeetEou>),
+}
+
 pub struct StreamingRecognizer {
+    model: ModelId,
+    backend: Backend,
+}
+
+impl StreamingRecognizer {
+    /// Loads the default speech model on the GPU when `prefer_gpu` is set and
+    /// CUDA starts, else on the CPU.
+    pub fn load(prefer_gpu: bool) -> Result<Self, AsrError> {
+        Self::load_model(ModelId::default(), prefer_gpu)
+    }
+
+    /// Loads the selected speech `model` on the GPU when `prefer_gpu` is set
+    /// and CUDA starts, else on the CPU. A GPU that fails while loading or
+    /// warming up falls back to the CPU.
+    pub fn load_model(model: ModelId, prefer_gpu: bool) -> Result<Self, AsrError> {
+        let backend = match model {
+            ModelId::NemotronSpeech06B => Backend::Nemotron(Box::new(
+                NemotronRecognizer::load_files(prefer_gpu, &ModelFiles::locate()?)?,
+            )),
+            ModelId::ParakeetRealtime120M => {
+                Backend::ParakeetEou(Box::new(ParakeetEou::load(prefer_gpu)?))
+            }
+        };
+        Ok(Self { model, backend })
+    }
+
+    /// Loads only the configured directory or local Crowndictator cache for
+    /// the default model. A missing export fails before any model hub client is created.
+    pub fn load_local(prefer_gpu: bool) -> Result<Self, AsrError> {
+        Self::load_local_model(ModelId::default(), prefer_gpu)
+    }
+
+    /// Loads `model` strictly from a local directory or Crowndictator model
+    /// cache, without creating a Hugging Face Hub client.
+    pub fn load_local_model(model: ModelId, prefer_gpu: bool) -> Result<Self, AsrError> {
+        let backend = match model {
+            ModelId::NemotronSpeech06B => Backend::Nemotron(Box::new(
+                NemotronRecognizer::load_files(prefer_gpu, &ModelFiles::local()?)?,
+            )),
+            ModelId::ParakeetRealtime120M => {
+                Backend::ParakeetEou(Box::new(ParakeetEou::load_local(prefer_gpu)?))
+            }
+        };
+        Ok(Self { model, backend })
+    }
+
+    #[must_use]
+    pub fn model(&self) -> ModelId {
+        self.model
+    }
+
+    #[must_use]
+    pub fn uses_gpu(&self) -> bool {
+        match &self.backend {
+            Backend::Nemotron(recognizer) => recognizer.uses_gpu(),
+            Backend::ParakeetEou(recognizer) => recognizer.uses_gpu(),
+        }
+    }
+
+    /// Forgets the last utterance.
+    pub fn begin(&mut self) -> Result<(), AsrError> {
+        match &mut self.backend {
+            Backend::Nemotron(recognizer) => recognizer.begin(),
+            Backend::ParakeetEou(recognizer) => recognizer.begin(),
+        }
+    }
+
+    /// Takes 16 kHz audio. Returns a transcript when the text changed.
+    pub fn push_audio(&mut self, samples: &[f32]) -> Result<Option<Transcript<'_>>, AsrError> {
+        match &mut self.backend {
+            Backend::Nemotron(recognizer) => recognizer.push_audio(samples),
+            Backend::ParakeetEou(recognizer) => recognizer.push_audio(samples),
+        }
+    }
+
+    /// Ends the utterance. All the text it gives is stable.
+    pub fn finish(&mut self) -> Result<Transcript<'_>, AsrError> {
+        match &mut self.backend {
+            Backend::Nemotron(recognizer) => recognizer.finish(),
+            Backend::ParakeetEou(recognizer) => recognizer.finish(),
+        }
+    }
+}
+
+struct NemotronRecognizer {
     config: ModelConfig,
     log_mel: StreamingLogMel,
     encoder: CacheAwareEncoder,
@@ -42,20 +133,7 @@ pub struct StreamingRecognizer {
     uses_gpu: bool,
 }
 
-impl StreamingRecognizer {
-    /// Loads the model on the GPU when `prefer_gpu` is set and CUDA starts,
-    /// else on the CPU. A GPU that fails while the encoder loads or warms up,
-    /// for example because it has too little free memory, also gives the CPU.
-    pub fn load(prefer_gpu: bool) -> Result<Self, AsrError> {
-        Self::load_files(prefer_gpu, &ModelFiles::locate()?)
-    }
-
-    /// Load only the configured directory or the local Crowndictator cache.
-    /// A missing export fails before any model hub client is created.
-    pub fn load_local(prefer_gpu: bool) -> Result<Self, AsrError> {
-        Self::load_files(prefer_gpu, &ModelFiles::local()?)
-    }
-
+impl NemotronRecognizer {
     fn load_files(prefer_gpu: bool, files: &ModelFiles) -> Result<Self, AsrError> {
         let started = std::time::Instant::now();
         let cuda_starts = prefer_gpu && cuda_usable(&files.decoder);
@@ -123,12 +201,11 @@ impl StreamingRecognizer {
     }
 
     #[must_use]
-    pub fn uses_gpu(&self) -> bool {
+    fn uses_gpu(&self) -> bool {
         self.uses_gpu
     }
 
-    /// Forgets the last utterance.
-    pub fn begin(&mut self) -> Result<(), AsrError> {
+    fn begin(&mut self) -> Result<(), AsrError> {
         self.log_mel.reset();
         self.encoder.reset();
         self.search.reset(&mut self.transducer)?;
@@ -141,8 +218,7 @@ impl StreamingRecognizer {
         Ok(())
     }
 
-    /// Takes 16 kHz audio. Returns a transcript when the text changed.
-    pub fn push_audio(&mut self, samples: &[f32]) -> Result<Option<Transcript<'_>>, AsrError> {
+    fn push_audio(&mut self, samples: &[f32]) -> Result<Option<Transcript<'_>>, AsrError> {
         self.log_mel.push(samples, &mut self.features);
         if !self.encode_ready_chunks()? {
             return Ok(None);
@@ -152,8 +228,7 @@ impl StreamingRecognizer {
         Ok(changed.then(|| self.transcript()))
     }
 
-    /// Ends the utterance. All the text it gives is stable.
-    pub fn finish(&mut self) -> Result<Transcript<'_>, AsrError> {
+    fn finish(&mut self) -> Result<Transcript<'_>, AsrError> {
         self.log_mel.finish(&mut self.features);
         let chunk = self.chunk_mel_frames() * self.config.n_mels;
         let partial = self.features.len() % chunk;

@@ -5,20 +5,21 @@ use std::path::Path;
 use std::time::Instant;
 
 use anyhow::Result;
-use streaming_asr::{MODEL_SAMPLE_RATE, StreamingRecognizer};
+use streaming_asr::{MODEL_SAMPLE_RATE, ModelId, StreamingRecognizer};
 
 use crate::wav;
 
 /// 160 ms, one encoder chunk.
 const CHUNK_SAMPLES: usize = MODEL_SAMPLE_RATE as usize * 16 / 100;
 
-pub fn transcribe(path: &Path, prefer_gpu: bool) -> Result<()> {
+pub fn transcribe(path: &Path, model: ModelId, prefer_gpu: bool) -> Result<()> {
     let samples = wav::read_wav_16k(path)?;
     let seconds = samples.len() as f32 / MODEL_SAMPLE_RATE as f32;
     log::info!("loaded {seconds:.1}s of audio");
-    let mut recognizer = StreamingRecognizer::load(prefer_gpu)?;
+    let mut recognizer = StreamingRecognizer::load_model(model, prefer_gpu)?;
     log::info!(
-        "backend: {}",
+        "model: {} ({})",
+        model.display_name(),
         if recognizer.uses_gpu() { "CUDA" } else { "CPU" }
     );
 

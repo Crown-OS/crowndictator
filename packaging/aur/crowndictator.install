@@ -12,11 +12,12 @@ input-method-v2 protocol, or through virtual-keyboard where the app has no
 text-input-v3. On compositors with neither it types the final text with
 `wtype`, then `ydotool` (with ydotoold running), then copies it with `wl-copy`.
 
-The shortcut, microphone and GPU switch come from ~/.config/crownos/input.ron,
+The shortcut, microphone, GPU switch and speech model come from ~/.config/crownos/input.ron,
 which the CrownOS settings panel writes and the daemon follows live.
 
-The Nemotron Speech Streaming model downloads from Hugging Face on first use:
-about 640 MB for the CPU (int8) variant, 1.3 GB for CUDA (fp16).
+The default Nemotron Speech Streaming model (or optional Parakeet Realtime EOU model) downloads
+from Hugging Face on first use: about 640 MB (or 186 MB for Parakeet) on CPU (int8), and
+1.3 GB (or 241 MB) on CUDA (fp16).
 
 EOF
 }

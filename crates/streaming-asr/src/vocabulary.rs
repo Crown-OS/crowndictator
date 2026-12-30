@@ -20,6 +20,16 @@ impl Vocabulary {
         Self::parse(&text)
     }
 
+    /// Loads a SentencePiece vocabulary stored one piece per line (`0..n`),
+    /// as shipped by Parakeet ONNX exports.
+    pub fn load_lines(path: &Path) -> Result<Self, AsrError> {
+        let text = std::fs::read_to_string(path).map_err(|source| AsrError::Io {
+            path: path.to_owned(),
+            source,
+        })?;
+        Self::parse_lines(&text)
+    }
+
     fn parse(text: &str) -> Result<Self, AsrError> {
         let mut entries: Vec<(usize, &str)> = text
             .lines()
@@ -29,25 +39,38 @@ impl Vocabulary {
             })
             .collect();
         entries.sort_unstable_by_key(|&(id, _)| id);
-        if entries
-            .iter()
-            .enumerate()
-            .any(|(index, &(id, _))| index != id)
+        if entries.is_empty()
+            || entries
+                .iter()
+                .enumerate()
+                .any(|(index, &(id, _))| index != id)
         {
             return Err(AsrError::Model("vocab.txt ids are not 0..n".into()));
         }
-        let word_starts = entries
-            .iter()
-            .map(|(_, piece)| piece.starts_with(WORD_START))
-            .collect();
-        let pieces = entries
-            .into_iter()
-            .map(|(_, piece)| piece.replace(WORD_START, " ").into_boxed_str())
-            .collect();
-        Ok(Self {
-            pieces,
+        Ok(Self::from_ordered_pieces(
+            entries.into_iter().map(|(_, piece)| piece),
+        ))
+    }
+
+    pub(crate) fn parse_lines(text: &str) -> Result<Self, AsrError> {
+        let pieces: Vec<&str> = text.lines().filter(|line| !line.is_empty()).collect();
+        if pieces.is_empty() {
+            return Err(AsrError::Model("vocab.txt has no entries".into()));
+        }
+        Ok(Self::from_ordered_pieces(pieces))
+    }
+
+    fn from_ordered_pieces<'a>(pieces: impl IntoIterator<Item = &'a str>) -> Self {
+        let mut word_starts = Vec::new();
+        let mut formatted = Vec::new();
+        for piece in pieces {
+            word_starts.push(piece.starts_with(WORD_START));
+            formatted.push(piece.replace(WORD_START, " ").into_boxed_str());
+        }
+        Self {
+            pieces: formatted,
             word_starts,
-        })
+        }
     }
 
     pub fn len(&self) -> usize {
@@ -97,5 +120,24 @@ mod tests {
         assert_eq!(text, " Hello, world");
         assert!(vocabulary.starts_word(2));
         assert!(!vocabulary.starts_word(1));
+    }
+
+    #[test]
+    fn line_vocabulary_parses_ordered_pieces() {
+        let vocabulary = Vocabulary::parse_lines("<unk>\n▁hello\nworld\n<EOU>\n<EOB>\n")
+            .expect("parse line vocab");
+        assert_eq!(vocabulary.len(), 5);
+        assert_eq!(vocabulary.piece(0), "<unk>");
+        assert_eq!(vocabulary.piece(1), " hello");
+        assert!(vocabulary.starts_word(1));
+        assert!(!vocabulary.starts_word(2));
+        assert_eq!(vocabulary.piece(3), "<EOU>");
+        assert_eq!(vocabulary.piece(4), "<EOB>");
+    }
+
+    #[test]
+    fn empty_vocab_is_rejected() {
+        assert!(Vocabulary::parse("").is_err());
+        assert!(Vocabulary::parse_lines("\n").is_err());
     }
 }
